@@ -15,7 +15,7 @@ _sleep = asyncio.sleep                                    # tests patch to run i
 
 
 async def fetch_bytes(url: str, params: Optional[dict] = None, *, timeout: Optional[float] = None,
-                      validator=None) -> Tuple[bytes, int]:
+                      validator=None, headers: Optional[dict] = None) -> Tuple[bytes, int]:
     """Returns (body, attempts). `validator(body)` may raise ValueError for 200-with-garbage (GDELT rate-limit text)."""
     s = get_settings()
     attempts = max(1, s.retry_attempts)
@@ -25,7 +25,7 @@ async def fetch_bytes(url: str, params: Optional[dict] = None, *, timeout: Optio
         try:
             async with httpx.AsyncClient(timeout=timeout or s.http_timeout_seconds, transport=_transport,
                                          follow_redirects=False,
-                                         headers={"User-Agent": "Mozilla/5.0 (compatible; WhyTrendsBot/1.0)"}) as c:
+                                         headers={"User-Agent": "Mozilla/5.0 (compatible; WhyTrendsBot/1.0)", **(headers or {})}) as c:
                 async with c.stream("GET", url, params=params) as r:
                     if r.status_code in RETRY_STATUS:
                         last = f"HTTP {r.status_code}"

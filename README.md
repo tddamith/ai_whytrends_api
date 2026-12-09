@@ -154,3 +154,7 @@ Publishing copies the approved working copy into an immutable **`live` snapshot*
 - **Public read-only API** (no key, per-IP rate limit, cached): `GET /api/public/v1/articles` (`category`, `country`, `tag`, `q`, `breaking`, `page`), `/articles/{slug}`, `/articles/{slug}/related`, `/categories`, `/countries`, `/trending[?country=]`, `/trending/countries`, `/sitemap`; and `/api/public/v1/editorial/articles[/{slug}]` in the web app's `StoryContent` shape. Responses are built through explicit whitelists.
 
 **Verified by tests, not against real OpenAI**: generation is tested with a fake structured-output model (`tests/test_seo.py`); set `OPENAI_API_KEY` and review the first real drafts.
+
+## Homepage: Trending on social
+
+`GET /api/public/v1/social/trending?limit=10` (public, no key, per-IP rate limit, `limit` 1-25). Source is Reddit's public JSON (`SOCIAL_REDDIT_SUBREDDITS`, default `popular`; use `news+worldnews` to narrow). NSFW and stickied posts are dropped, results are sorted by score, and only whitelisted fields are returned (`id, title, subreddit, url, domain, score, comments, thumbnail, flair, created_at, platform`). Cached in Redis for `SOCIAL_CACHE_SECONDS`. If Reddit is unreachable or blocks the server's IP the endpoint returns `503` + `Retry-After`; the site should hide the section. Code: `app/modules/social/`.

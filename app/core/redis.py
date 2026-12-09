@@ -7,7 +7,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 import redis.asyncio as aioredis
 
-from app.core.config import get_settings
+from app.core.config import build_redis_url, get_settings
 
 log = logging.getLogger(__name__)
 _client: Optional[aioredis.Redis] = None
@@ -19,7 +19,7 @@ def get_redis():
     if _override is not None:
         return _override
     if _client is None:
-        _client = aioredis.from_url(get_settings().redis_url, decode_responses=True,
+        _client = aioredis.from_url(build_redis_url(get_settings()), decode_responses=True,
                                     socket_connect_timeout=2, socket_timeout=2)
     return _client
 

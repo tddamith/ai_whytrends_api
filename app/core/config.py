@@ -1,3 +1,4 @@
+from urllib.parse import quote
 from functools import lru_cache
 from typing import Any, Dict, List
 
@@ -18,7 +19,12 @@ class Settings(BaseSettings):
     expose_docs: bool = False
 
     # ---- Redis (cache + distributed lock) ----
-    redis_url: str = "redis://localhost:6379/0"
+    redis_url: str = ""                       # full URL; if empty it is built from the REDIS_* parts below
+    redis_host: str = "localhost"
+    redis_port: int = 6379
+    redis_username: str = ""
+    redis_password: str = ""
+    redis_db: int = 0
     cache_ttl_seconds: int = 300
 
     # ---- Collection engine ----
@@ -86,6 +92,21 @@ class Settings(BaseSettings):
         "reuters.com": "wire_service", "apnews.com": "wire_service", "afp.com": "wire_service",
         "bbc.com": "public_broadcaster", "bbc.co.uk": "public_broadcaster",
     }
+
+    # ---- Social trending (Reddit public JSON; homepage 'Trending on social') ----
+    social_reddit_subreddits: str = "popular" # one or several joined with '+', e.g. "news+worldnews+technology"
+    social_cache_seconds: int = 300
+    social_max_items: int = 50                # posts fetched from Reddit per refresh
+    social_user_agent: str = "web:com.whytrends.api:v1.0 (by /u/whytrends)"  # Reddit blocks generic agents: use a descriptive one
+
+
+def build_redis_url(s: "Settings") -> str:
+    if s.redis_url:
+        return s.redis_url
+    auth = ""
+    if s.redis_username or s.redis_password:
+        auth = f"{quote(s.redis_username, safe='')}:{quote(s.redis_password, safe='')}@"
+    return f"redis://{auth}{s.redis_host}:{s.redis_port}/{s.redis_db}"
 
 
 @lru_cache
