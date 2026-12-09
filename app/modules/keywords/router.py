@@ -25,6 +25,7 @@ def out(d: Dict[str, Any]) -> Dict[str, Any]:
     return {"id": d["_id"], "keyword": d["keyword"], "research_id": d["research_id"], "trend_id": d.get("trend_id"), "geo": d["geo"], "language": d["language"],
             "origin": d["origin"], "ai_generated": d.get("ai_generated", False), "google_metrics": bool(m), "metrics_source": d.get("metrics_source"),
             "metrics": ({k: v for k, v in m.items() if k != "monthly_search_volumes"} if m else None), "has_history": bool(m and m.get("monthly_search_volumes")),
+            "monthly_search_volumes": (m or {}).get("monthly_search_volumes", []),
             "trend_signal": d.get("trend_signal"), "intent": d["intent"], "intent_rule": d["intent_rule"], "classification": d["classification"], "recommended": d["recommended"],
             "recommendation_basis": d.get("recommendation_basis"), "selection": d.get("selection"), "relevance": d["relevance"], "opportunity_score": d.get("opportunity_score"),
             "score_breakdown": d.get("score_breakdown"), "country_signal": d.get("country_signal"), "seed_why": d.get("seed_why"),
