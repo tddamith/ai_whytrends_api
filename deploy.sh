@@ -1,5 +1,5 @@
-sudo docker build -t ccc_client_api .
- docker run --detach -p 5001:8000\
-     --env VIRTUAL_HOST=api.creditcardoffers.lk \
-     ccc_client_api
+sudo docker build -t ai_whytrends_api .
+ docker run --detach -p 5003:8000\
+     --env VIRTUAL_HOST=api.api.getbuzzwhy.com \
+     ai_whytrends_api
 
