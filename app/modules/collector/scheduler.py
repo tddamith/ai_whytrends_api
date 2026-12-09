@@ -7,6 +7,7 @@ from datetime import timedelta
 from app.core.config import get_settings
 from app.core.database import DATA_SOURCES, aware, utcnow
 from app.modules.collector.service import run_collection, start_run
+from app.modules.seo.auto import run_seo_refresh
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +28,10 @@ async def tick(db) -> list:
         await publish_due(db)          # scheduled articles
     except Exception:  # noqa: BLE001
         log.exception("scheduled publishing failed")
+    try:
+        await run_seo_refresh(db)      # keywords + website sitemap refresh, every SEO_REFRESH_MINUTES
+    except Exception:  # noqa: BLE001
+        log.exception("seo refresh failed")
     keys = await due_sources(db)
     for key in keys:
         run_id = await start_run(db, "schedule", sources=[key])

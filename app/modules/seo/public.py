@@ -9,7 +9,7 @@ from typing import Any, Deque, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 
 from app.core.config import get_settings
-from app.core.database import SEO_ARTICLES, TOPICS, aggregate, get_db, utcnow
+from app.core.database import HEADLINES, SEO_ARTICLES, TOPICS, TREND_KEYWORDS, aggregate, get_db, utcnow
 from app.core.redis import cached_json
 from app.modules.collector.countries import COUNTRIES
 from app.modules.news.textsim import cosine, tfidf
@@ -173,3 +173,36 @@ async def sitemap(response: Response, db=Depends(get_db)):
         return {"items": [{"slug": d["live"]["slug"], "headline": d["live"]["content"]["headline"], "category": d["live"]["content"]["category_slug"], "country": d["geo"], "language": d["language"],
                            "published_at": iso(d["live"]["published_at"]), "updated_at": iso(d["live"]["updated_at"])} for d in docs]}
     return await _cached("sitemap", {}, load, response)
+
+
+@router.get("/headlines/{headline_id}", dependencies=[Depends(ip_limit)])
+async def headline(response: Response, headline_id: str = Path(..., pattern=r"^[a-f0-9]{24}$"), db=Depends(get_db)):
+    """One saved news headline (kept even after its topic leaves the live feed) with the topic it belongs to."""
+    async def load():
+        d = await db[HEADLINES].find_one({"_id": headline_id})
+        if not d:
+            return None
+        t = await db[TOPICS].find_one({"_id": d.get("topic_id")}) or {}
+        return {"id": d["_id"], "title": d["title"], "url": d["url"], "source": d.get("source"), "image": d.get("image"), "country": d.get("country"), "countries": d.get("countries", []),
+                "category": d.get("category"), "keyword": d.get("keyword"), "first_seen": iso(d.get("first_seen")), "last_seen": iso(d.get("last_seen")),
+                "topic": {"keyword": t.get("keyword"), "approx_traffic": t.get("approx_traffic"), "traffic_label": t.get("approx_traffic_label"), "published_at": iso(t.get("published_at")),
+                          "image": t.get("image")} if t else None}
+    data = await _cached("headline", {"id": headline_id}, load, response)
+    if data is None:
+        raise HTTPException(404, "Headline not found")
+    return data
+
+
+@router.get("/seo/keywords", dependencies=[Depends(ip_limit)])
+async def seo_keywords(response: Response, limit: int = Query(30, ge=1, le=200), country: Optional[str] = Query(None, pattern=r"^[A-Za-z]{2}$"),
+                       active: bool = Query(True), db=Depends(get_db)):
+    """Trending keywords, rebuilt every 30 minutes by the scheduler. Traffic is Google Trends' lower-bound bucket, not search volume."""
+    async def load():
+        q: Dict[str, Any] = {"active": True} if active else {}
+        if country:
+            q["countries"] = country.upper()
+        docs = await db[TREND_KEYWORDS].find(q).sort([("rank_score", -1), ("last_seen", -1)]).limit(limit).to_list(length=limit)
+        return {"updated_at": iso(max((d["updated_at"] for d in docs), default=None)),
+                "items": [{"keyword": d["keyword"], "slug": d["slug"], "countries": d["countries"], "approx_traffic": d["max_traffic"], "traffic_label": d.get("traffic_label"),
+                           "headline_count": d["headline_count"], "category": d.get("category"), "last_seen": iso(d["last_seen"]), "active": d["active"]} for d in docs]}
+    return await _cached("seo_keywords", {"limit": limit, "country": country, "active": active}, load, response)

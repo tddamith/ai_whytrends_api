@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     # ---- Collection engine ----
     enable_scheduler: bool = False          # run the scheduler inside the API process (dev); prod: `python -m app.worker`
     scheduler_tick_seconds: int = 30
+    seo_refresh_minutes: int = 30            # how often keywords are rebuilt and the website is told to refresh its sitemap
+    keyword_active_hours: int = 24           # a keyword stays "active" this long after it was last seen trending
+    headline_keep_days: int = 365            # headlines older than this (and no longer trending) are deleted; 0 keeps forever
+    web_revalidate_url: str = ""             # e.g. https://getbuzzwhy.com/api/revalidate ; empty = skip the website refresh call
+    web_revalidate_secret: str = ""          # must match REVALIDATE_SECRET on the website
     collect_concurrency: int = 5
     http_timeout_seconds: float = 20.0
     retry_attempts: int = 3

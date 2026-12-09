@@ -25,6 +25,9 @@ KEYWORD_RUNS = "keyword_runs"
 KEYWORD_SNAPSHOTS = "keyword_snapshots"
 SEO_ARTICLES = "seo_articles"
 SEO_REVISIONS = "seo_article_revisions"
+HEADLINES = "headline_articles"          # every news headline the collector has seen (one doc per URL, kept)
+TREND_KEYWORDS = "trend_keywords"        # SEO keyword list derived from trending topics, refreshed every SEO_REFRESH_MINUTES
+SCHEDULER_STATE = "scheduler_state"      # last run + result of periodic jobs
 
 
 def utcnow() -> datetime:
@@ -100,6 +103,11 @@ async def ensure_trend_indexes(db) -> None:
     await db[SEO_ARTICLES].create_index([("research_id", 1), ("created_at", -1)])
     await db[SEO_ARTICLES].create_index([("status", 1), ("updated_at", -1)])
     await db[SEO_REVISIONS].create_index([("article_id", 1), ("rev", 1)], unique=True)
+    await db[HEADLINES].create_index([("last_seen", -1)])
+    await db[HEADLINES].create_index([("topic_id", 1)])
+    await db[HEADLINES].create_index([("country", 1), ("last_seen", -1)])
+    await db[TREND_KEYWORDS].create_index([("active", 1), ("rank_score", -1)])
+    await db[TREND_KEYWORDS].create_index([("slug", 1)])
     await db[COLLECTION_LOGS].create_index([("started_at", -1)])
     await db[COLLECTION_LOGS].create_index([("run_id", 1)])
 

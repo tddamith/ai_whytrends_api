@@ -15,6 +15,8 @@ os.environ["EXTRA_RSS_SOURCES"] = "[]"
 os.environ["ENABLE_SCHEDULER"] = "false"
 os.environ["FETCH_HOST_DELAY_SECONDS"] = "0"
 os.environ["OPENAI_API_KEY"] = ""
+os.environ["WEB_REVALIDATE_URL"] = ""
+os.environ["WEB_REVALIDATE_SECRET"] = ""
 
 import fakeredis.aioredis  # noqa: E402
 import httpx  # noqa: E402

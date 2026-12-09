@@ -1,9 +1,10 @@
 """Idempotent ingestion: normalise -> dedupe -> upsert topic -> upsert snapshot -> refresh history metrics."""
+import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List
 
 from app.core.config import get_settings
-from app.core.database import SNAPSHOTS, TOPICS, utcnow
+from app.core.database import HEADLINES, SNAPSHOTS, TOPICS, utcnow
 from app.modules.collector.metrics import compute_metrics
 from app.modules.collector.models import RawTopic
 from app.modules.collector.normalize import classify_category, normalize_keyword, topic_id
@@ -25,10 +26,34 @@ def _merge_news(old: List[dict], new: List[dict], cap: int = 20) -> List[dict]:
     return out[:cap]
 
 
+def headline_id(url: str) -> str:
+    """Same id the website uses for /news/{slug}-{id}: first 24 hex chars of sha1(url)."""
+    return hashlib.sha1(url.encode()).hexdigest()[:24]
+
+
+async def save_headlines(db, tid: str, keyword: str, country: str, category: str, items: List[dict], now: datetime) -> int:
+    """Keep every news headline of a topic in its own collection, so articles survive after the topic leaves the live feed."""
+    saved = 0
+    for n in items:
+        url, title = n.get("url"), (n.get("title") or "").strip()
+        if not title or not isinstance(url, str) or not url.startswith(("http://", "https://")):
+            continue
+        fields = {"title": title[:500], "source": n.get("source"), "topic_id": tid, "keyword": keyword, "category": category}
+        if n.get("image"):
+            fields["image"] = n["image"]
+        res = await db[HEADLINES].update_one(
+            {"_id": headline_id(url)},
+            {"$set": fields, "$max": {"last_seen": now}, "$min": {"first_seen": now},
+             "$setOnInsert": {"url": url, "country": country, "created_at": now}, "$addToSet": {"countries": country}},
+            upsert=True)
+        saved += 1 if res.upserted_id is not None else 0
+    return saved
+
+
 async def ingest(db, items: List[RawTopic], run_id: str, now: datetime = None) -> Dict[str, int]:
     s, now = get_settings(), (now or utcnow())
     bucket = bucket_of(now, s.snapshot_bucket_minutes)
-    stats = {"items": len(items), "new_topics": 0, "updated_topics": 0, "new_snapshots": 0, "duplicates_skipped": 0}
+    stats = {"items": len(items), "new_headlines": 0, "new_topics": 0, "updated_topics": 0, "new_snapshots": 0, "duplicates_skipped": 0}
     seen_in_batch = set()
 
     for it in items:
@@ -78,6 +103,7 @@ async def ingest(db, items: List[RawTopic], run_id: str, now: datetime = None) -
         if is_new_snapshot:
             update["$inc"] = {"observation_count": 1}
         res = await db[TOPICS].update_one({"_id": tid}, update, upsert=True)
+        stats["new_headlines"] += await save_headlines(db, tid, it.keyword, it.country, category, it.news, now)
         stats["new_topics" if res.upserted_id is not None else "updated_topics"] += 1
         if is_new_snapshot:
             stats["new_snapshots"] += 1
