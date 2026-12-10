@@ -164,3 +164,10 @@ Publishing copies the approved working copy into an immutable **`live` snapshot*
 - **Every `SEO_REFRESH_MINUTES` (default 30) the worker** (`python -m app.worker`, or `ENABLE_SCHEDULER=true`) runs `modules/seo/auto.py`: rebuilds `trend_keywords` from the stored topics (merged across countries, `active` while seen in the last `KEYWORD_ACTIVE_HOURS`), prunes old headlines, then POSTs `WEB_REVALIDATE_URL` with `x-revalidate-secret: WEB_REVALIDATE_SECRET` so the website rebuilds its sitemap and trend pages. Result and time are stored in `scheduler_state` (`_id: seo_refresh`). Safe with several workers (Redis lock).
 - `GET /api/public/v1/seo/keywords?limit=&country=` lists the active keywords. Traffic is Google Trends' lower-bound bucket, **not** search volume (that needs Google Ads, see Phase 4).
 - Needs the worker running continuously in production. `ENABLE_SCHEDULER` is false by default.
+
+## Batch articles: `python -m scripts.batch_articles`
+Creates many original articles through the normal pipeline (research -> keywords -> AI draft -> quality check, optionally approve + scheduled publish), using the HTTP API so every scope and the quality gate still apply. Needs the API running and `PUBLISH_API_KEY` (env var or `../ai_whytrends_web/.env.local`) with `trends:read research:run keywords:research seo:generate seo:write seo:review seo:publish`.
+- No flags: dry run, lists the topics it would use (most-searched, 2+ news items, spread over categories, sensitive and vague topics skipped).
+- `--run --count N`: writes drafts and leaves them `pending_review` for an editor.
+- `--run --publish --per-day 3`: also approves articles that pass the check (400+ words) and schedules them, 3 a day. Failing ones stay drafts.
+- Results are written to `scripts/batch_report.json`. Start small: `--run --count 3`, read the drafts, then scale up.

@@ -27,6 +27,7 @@ SEO_ARTICLES = "seo_articles"
 SEO_REVISIONS = "seo_article_revisions"
 HEADLINES = "headline_articles"          # every news headline the collector has seen (one doc per URL, kept)
 TREND_KEYWORDS = "trend_keywords"        # SEO keyword list derived from trending topics, refreshed every SEO_REFRESH_MINUTES
+ARTICLE_VIEWS = "article_views"          # {_id: article key (story slug or article id), views, first_view_at, last_view_at}
 SCHEDULER_STATE = "scheduler_state"      # last run + result of periodic jobs
 
 

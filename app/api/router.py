@@ -12,6 +12,7 @@ from app.modules.seo.router import router as seo_router
 from app.modules.social.router import router as social_router
 from app.modules.trending.router import router as trending_router
 from app.modules.trends.router import router as trends_router
+from app.modules.views.router import router as views_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
@@ -25,3 +26,4 @@ api_router.include_router(seo_router)
 api_router.include_router(public_router)
 api_router.include_router(editorial_router)
 api_router.include_router(social_router)
+api_router.include_router(views_router)

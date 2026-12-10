@@ -171,7 +171,8 @@ async def sitemap(response: Response, db=Depends(get_db)):
     async def load():
         docs = await sort_pub(db[SEO_ARTICLES].find(PUBLISHED)).limit(5000).to_list(length=5000)
         return {"items": [{"slug": d["live"]["slug"], "headline": d["live"]["content"]["headline"], "category": d["live"]["content"]["category_slug"], "country": d["geo"], "language": d["language"],
-                           "published_at": iso(d["live"]["published_at"]), "updated_at": iso(d["live"]["updated_at"])} for d in docs]}
+                           "published_at": iso(d["live"]["published_at"]), "updated_at": iso(d["live"]["updated_at"]),
+                           "image": ((d["live"]["content"].get("featured_image") or {}).get("url"))} for d in docs]}
     return await _cached("sitemap", {}, load, response)
 
 
