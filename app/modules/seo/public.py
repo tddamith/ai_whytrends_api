@@ -201,7 +201,9 @@ async def post_card(response: Response, article_id: str = Path(..., pattern=r"^[
     if not d or not d.get("headline"):
         raise HTTPException(404, "No post image for this story")
     response.headers["Cache-Control"] = CACHE
-    return {"headline": d["headline"], "tag": d.get("tag") or "", "facts": d.get("facts") or [], "style": d.get("style") or "photo", "image_url": d.get("image_url")}
+    story = await db[HEADLINES].find_one({"_id": article_id}, {"source": 1}) or {}      # our own articles have no publisher to name
+    return {"headline": d["headline"], "tag": d.get("tag") or "", "facts": d.get("facts") or [], "style": d.get("style") or "photo", "image_url": d.get("image_url"),
+            "highlight": d.get("highlight") or "", "summary": d.get("summary") or "", "source": story.get("source") or "", "date": iso(d.get("generated_at") or d.get("updated_at"))}
 
 
 @router.get("/seo/keywords", dependencies=[Depends(ip_limit)])

@@ -25,6 +25,7 @@ TEMPLATES = ("classic", "headline", "split")   # post image layouts (website src
 RETRY_AFTER = timedelta(hours=1)      # automatic writing: how long a story Gemini failed on waits
 TONES = {"calm": "clear and calm", "friendly": "warm and friendly", "punchy": "short and punchy"}
 HEADLINE_MAX, TAG_MAX, SOURCE_MAX = 70, 40, 6000
+SUMMARY_MAX = 110
 
 
 class CreatorError(Exception):
@@ -83,8 +84,8 @@ def grounded(text: str, source: str) -> bool:
 
 def _schema(platforms: List[str]) -> dict:
     s = {"type": "STRING"}
-    return {"type": "OBJECT", "required": ["tag", "headline", "facts", "captions"], "properties": {
-        "tag": s, "headline": s,
+    return {"type": "OBJECT", "required": ["tag", "headline", "highlight", "summary", "facts", "captions"], "properties": {
+        "tag": s, "headline": s, "highlight": s, "summary": s,
         "facts": {"type": "ARRAY", "items": {"type": "OBJECT", "required": ["big", "small"], "properties": {"big": s, "small": s}}},
         "captions": {"type": "OBJECT", "required": platforms, "properties": {p: s for p in platforms}}}}
 
@@ -99,6 +100,8 @@ def _prompt(source: str, platforms: List[str], tone: str) -> str:
         f"captions: one per platform ({limits}). reddit and pinterest are post titles: one plain sentence, no hashtags. "
         "instagram: links are not clickable, so say the full story is at the link in bio.\n"
         f"headline: for the post image, at most {HEADLINE_MAX} characters. tag: a short label for the image such as the topic, at most {TAG_MAX} characters.\n"
+        "highlight: the one to four words of that headline that matter most, copied exactly; they are coloured on the image. "
+        f"summary: one plain sentence under the headline on the image, at most {SUMMARY_MAX} characters.\n"
         "facts: up to 2 key figures for the image, each {big: the figure, small: what it is}; empty list if the story has no figures.\n\n"
         f"<story>\n{source}\n</story>")
 
@@ -141,8 +144,10 @@ def _clean(data: dict, source: str, platforms: List[str], headline: str) -> dict
             big, small = text(f.get("big"), 20), text(f.get("small"), 40)
             if big and small:
                 facts.append({"big": big, "small": small})
-    return {"captions": captions, "headline": text(data.get("headline"), HEADLINE_MAX) or clip(headline, HEADLINE_MAX),
-            "tag": text(data.get("tag"), TAG_MAX), "facts": facts[:2]}
+    title = text(data.get("headline"), HEADLINE_MAX) or clip(headline, HEADLINE_MAX)
+    mark = text(data.get("highlight"), 40)
+    return {"captions": captions, "headline": title, "highlight": mark if mark.lower() in title.lower() else "",
+            "summary": text(data.get("summary"), SUMMARY_MAX), "tag": text(data.get("tag"), TAG_MAX), "facts": facts[:2]}
 
 
 async def publish_settings(db) -> dict:
@@ -218,7 +223,7 @@ async def save(db, item: dict, captions: Optional[Dict[str, str]] = None, headli
             merged.pop(platform, None)
             edited.discard(platform)
     doc = {"captions": merged, "edited": sorted(edited), "headline": (headline or "").strip() or old.get("headline") or clip(art["headline"], HEADLINE_MAX),
-           "tag": old.get("tag", ""), "facts": old.get("facts", []), "style": style or old.get("style") or defaults["style"],
+           "tag": old.get("tag", ""), "facts": old.get("facts", []), "highlight": old.get("highlight", ""), "summary": old.get("summary", ""), "style": style or old.get("style") or defaults["style"],
            "tone": tone or old.get("tone") or defaults["tone"], "article_headline": art["headline"], "image_url": art.get("image_url"), "updated_at": now}
     await db[DIST_CREATIONS].update_one({"_id": art["id"]}, {"$set": doc}, upsert=True)
     return doc

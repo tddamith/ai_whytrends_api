@@ -18,7 +18,7 @@ def gemini(monkeypatch):
 
     def handler(req):
         asked.append(json.loads(req.content)["contents"][0]["parts"][0]["text"])
-        answer = {"tag": "Weather", "headline": "Kala Oya flood warning", "facts": [{"big": "20,000", "small": "cusecs released"}],
+        answer = {"tag": "Weather", "headline": "Kala Oya flood warning", "highlight": "Kala Oya", "summary": "Low-lying areas should stay alert.", "facts": [{"big": "20,000", "small": "cusecs released"}],
                   "captions": {"facebook": "A minor flood warning is in place for the Kala Oya basin.", "x": "Kala Oya flood warning.",
                                "instagram": "20,000 cusecs released.", "linkedin": "Read https://evil.test now", "pinterest": "Flood warning", "reddit": "Flood warning"}}
         return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(answer)}]}}]})
@@ -57,6 +57,13 @@ async def test_generate_drops_numbers_and_links_the_story_does_not_have(q, gemin
     assert made["facts"] == [] and "instagram" not in made["captions"]          # 20,000 is not in the story
     assert made["captions"]["linkedin"] == "Read  now"                          # links are removed
     assert "short and punchy" in gemini[0] and "Minor flood warning" in gemini[0]
+
+
+async def test_post_card_carries_the_highlight_summary_and_date(q, gemini):
+    row = await flood(q)
+    assert (await call(q, "POST", f"/items/{row['id']}/generate", json={})).status_code == 200
+    card = (await q.client.get(f"/api/public/v1/post-cards/{row['article']['id']}")).json()
+    assert card["highlight"] == "Kala Oya" and card["summary"] == "Low-lying areas should stay alert." and card["date"]
 
 
 async def test_edited_caption_and_card_are_what_gets_published_and_survive_a_rebuild(q, gemini):
