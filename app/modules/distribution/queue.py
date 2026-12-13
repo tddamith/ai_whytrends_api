@@ -16,7 +16,7 @@ import time
 import unicodedata
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 from pymongo import ReturnDocument
 
@@ -155,7 +155,7 @@ async def _articles_for(db, keywords: List[dict], cfg: Optional[Dict[str, Any]] 
     for h in heads:
         by_topic.setdefault(h["topic_id"], []).append(h)
     for k in missing:
-        hs = [h for t in k.get("topic_ids", []) for h in by_topic.get(t, []) if h.get("title")]
+        hs = [h for t in k.get("topic_ids", []) for h in by_topic.get(t, []) if usable_title(h.get("title"))]
         if not hs:
             continue
         # A keyword trends in several countries: take a story from a country that is turned on, in the keyword's own order
@@ -224,7 +224,7 @@ async def _trending_now(db, cfg: Dict[str, Any], now: datetime):
         topics = await db[TOPICS].find({"country": code, "last_seen": {"$gte": seen - FRESH_BATCH}}) \
             .sort([("approx_traffic", -1), ("published_at", -1)]).limit(cfg["top_n"]).to_list(length=cfg["top_n"])
         for rank, t in enumerate(topics, 1):
-            news = [n for n in t.get("news") or [] if n.get("title") and str(n.get("url", "")).startswith(("http://", "https://"))]
+            news = [n for n in t.get("news") or [] if usable_title(n.get("title")) and str(n.get("url", "")).startswith(("http://", "https://"))]
             traffic = t.get("approx_traffic") or 0
             row = {"_id": t["_id"], "keyword": t["keyword"], "countries": [code], "topic_ids": [t["_id"]], "max_traffic": traffic,
                    "traffic_label": t.get("approx_traffic_label") or (f"{traffic:,}+" if traffic else None), "trend_rank": rank,
@@ -237,6 +237,15 @@ async def _trending_now(db, cfg: Dict[str, Any], now: datetime):
                 arts[t["_id"]] = {"id": hid, "slug": headline_slug(hid, story["title"]), "headline": story["title"],
                                   "image_url": story.get("image") or (t.get("image") if story is news[0] else None), "source": "headline"}
     return rows, arts, growth
+
+
+# A title that is only a section label ("Latest News", "Home | Site"): a listing page picked up as a story, never worth posting.
+_SECTION_TITLE = re.compile(r"(the )?(latest|breaking|top|local|more|all|today['’]?s)?\s*(news|headlines|stories|updates|videos|home|homepage)(\s*\|.*)?", re.I)
+
+
+def usable_title(title: Optional[str]) -> bool:
+    title = (title or "").strip()
+    return bool(title) and not _SECTION_TITLE.fullmatch(title)
 
 
 def headline_slug(hid: str, title: str) -> str:
@@ -253,15 +262,6 @@ async def excluded_ids(db) -> set:
 def article_url(slug: str, platform: str) -> str:
     base = get_settings().distribution_site_url.rstrip("/")
     return f"{base}/news/{slug}?" + urlencode({"utm_source": platform, "utm_medium": "social", "utm_campaign": "autopilot"})
-
-
-def share_card(art: dict) -> Optional[str]:
-    """The picture a Facebook queue post carries. Trending stories: the website's 1200×630 share card (/og/news/{slug}, the
-    story photo or a text card), since their own picture is a small Google thumbnail. Written articles: their featured image."""
-    base = get_settings().distribution_site_url.rstrip("/")
-    if art.get("source") == "headline" and base and art.get("slug"):
-        return f"{base}/og/news/{quote(art['slug'], safe='-_.~')}"
-    return art.get("image_url")
 
 
 async def _healthy_accounts(db) -> List[dict]:
@@ -489,8 +489,7 @@ async def _send_one(db, send: dict) -> dict:
         if send.get("creation") or (auto and (creation or {}).get("updated_at")):     # Post creation: "Post now", or automatic publishing
             post = creator.post_for(item, creation, acct["platform"], send["url"], cfg["format"], cfg["template"])
         else:                            # the publishing queue's own post (also when automatic writing has nothing for this story)
-            post = Post(art["headline"], send["url"], art.get("image_url"), item.get("keyword"),
-                        photo=share_card(art) if acct["platform"] == "facebook" else None)
+            post = Post(art["headline"], send["url"], art.get("image_url"), item.get("keyword"))
         res = await PROVIDERS[acct["platform"]].publish(token, acct, post)
         return {"status": "published", "post_id": res.post_id, "post_url": res.post_url, "error": None}
     except (Revoked, crypto.TokenKeyError) as e:

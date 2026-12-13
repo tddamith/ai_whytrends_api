@@ -40,7 +40,7 @@ def test_no_keyword_or_no_usable_hashtag_leaves_the_title():
     assert PROVIDERS["linkedin"].text(Post("Minor flood warning", URL)) == "Minor flood warning"
 
 
-# ------------------------------------------------------------------ Facebook photo posts
+# ------------------------------------------------------------------ Facebook: the queue shares a link, Post creation posts a photo
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402
@@ -71,32 +71,12 @@ def fake_graph(monkeypatch, refuse=()):
 CARD = "https://getbuzzwhy.com/post-image/abc?v=1&size=square"
 
 
-SHARE = "https://getbuzzwhy.com/og/news/brian-kelly-abc"
-
-
-async def test_the_queue_posts_the_share_card_as_a_photo_with_the_keyword_and_link(monkeypatch):
-    post = Post("Brian Kelly emerges as a candidate", FB_URL, "https://img.test/k.jpg", "brian kelly", photo=SHARE)
+async def test_the_queue_shares_the_article_as_a_link_card(monkeypatch):
+    post = Post("Brian Kelly emerges as a candidate", FB_URL, "https://img.test/k.jpg", "brian kelly")
     calls = fake_graph(monkeypatch)
     res = await PROVIDERS["facebook"].publish("tok", PAGE, post)
-    assert calls == [("photos", SHARE)] and res.post_id == "page1_post1"
-    assert PROVIDERS["facebook"].text(post) == f"#BrianKelly\n\nBrian Kelly emerges as a candidate\n\n{FB_URL}"
-
-
-async def test_a_refused_share_card_falls_back_to_a_link_post_and_no_picture_is_a_link_post(monkeypatch):
-    calls = fake_graph(monkeypatch, refuse={SHARE})
-    await PROVIDERS["facebook"].publish("tok", PAGE, Post("Brian Kelly", FB_URL, None, "brian kelly", photo=SHARE))
-    assert calls == [("photos", SHARE), ("feed", None)]
-    calls = fake_graph(monkeypatch)
-    res = await PROVIDERS["facebook"].publish("tok", PAGE, Post("Brian Kelly emerges as a candidate", FB_URL, "https://img.test/k.jpg", "brian kelly"))
     assert calls == [("feed", None)] and res.post_id == "page1_feed1"
-
-
-def test_share_card_is_the_sites_card_for_trending_stories_and_the_featured_image_for_articles(monkeypatch):
-    from app.modules.distribution import queue
-    monkeypatch.setattr(queue, "get_settings", lambda: type("S", (), {"distribution_site_url": "https://getbuzzwhy.com/"})())
-    assert queue.share_card({"source": "headline", "slug": "brian-kelly-abc", "image_url": "https://t.gstatic.com/x"}) == SHARE
-    assert queue.share_card({"source": "article", "slug": "flood", "image_url": "https://cdn.test/f.jpg"}) == "https://cdn.test/f.jpg"
-    assert queue.share_card({"source": "article", "slug": "flood"}) is None
+    assert PROVIDERS["facebook"].text(post) == "#BrianKelly\n\nBrian Kelly emerges as a candidate"      # the card is the link
 
 
 def test_a_keyword_that_cant_be_a_hashtag_still_opens_the_post():

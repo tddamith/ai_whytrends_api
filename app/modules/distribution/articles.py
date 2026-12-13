@@ -32,8 +32,7 @@ def _info(d: dict) -> dict:
 
 
 def _post(info: dict, platform: str) -> Post:
-    return Post(info["headline"], queue.article_url(info["slug"], platform), info["image_url"], info.get("keyword"),
-                photo=queue.share_card({**info, "source": "article"}) if platform == "facebook" else None)
+    return Post(info["headline"], queue.article_url(info["slug"], platform), info["image_url"], info.get("keyword"))
 
 
 async def _healthy(db) -> List[dict]:

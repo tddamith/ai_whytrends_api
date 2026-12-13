@@ -174,7 +174,8 @@ def test_the_template_is_part_of_the_post_image_url(monkeypatch):
     from app.modules.distribution import creator
     monkeypatch.setattr(get_settings(), "distribution_site_url", "https://getbuzzwhy.com")
     made = {"updated_at": datetime(2026, 12, 13, tzinfo=timezone.utc)}
-    assert creator.card_url("a1", made, "facebook").endswith("&size=square")                       # classic: the URL as before
-    assert creator.card_url("a1", made, "facebook", "split").endswith("&size=square&t=split")
-    assert creator.card_url("a1", made, "pinterest", "headline").endswith("&size=portrait&t=headline")
-    assert "&t=" not in creator.card_url("a1", made, "facebook", "nonsense")
+    d = f"&d={creator.CARD_DESIGN}"                                         # the design version: a redraw is a new URL, never a cached old picture
+    assert creator.card_url("a1", made, "facebook").endswith("&size=square&t=classic" + d)
+    assert creator.card_url("a1", made, "facebook", "split").endswith("&size=square&t=split" + d)
+    assert creator.card_url("a1", made, "pinterest", "headline").endswith("&size=portrait&t=headline" + d)
+    assert creator.card_url("a1", made, "facebook", "nonsense").endswith("&t=classic" + d)

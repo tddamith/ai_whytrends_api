@@ -398,3 +398,11 @@ async def test_the_page_says_when_the_scheduler_is_not_running(q):
     assert (await q("GET")).json()["autopilot"]["scheduler_running"] is True
     q.clock.now = T0 + timedelta(minutes=4)
     assert (await q("GET")).json()["autopilot"]["scheduler_running"] is False            # silent for over 3 minutes
+
+
+def test_section_pages_are_not_posted_as_stories():
+    for title in ("Latest News", "NEWS", "Top stories", "Today's Headlines", "Home | Example Times", "  ", None):
+        assert not queue.usable_title(title), title
+    for title in ("Central Sydney traffic fines rise", "Breaking news: quake hits the coast", "Latest news on the flood warning",
+                  "Wind alerts in effect", "Quick Hits"):
+        assert queue.usable_title(title), title

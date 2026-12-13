@@ -45,7 +45,6 @@ class Post:
     image_url: Optional[str] = None
     keyword: Optional[str] = None     # the trending search this story explains: opens the caption and becomes a hashtag
     custom: Optional[str] = None      # caption written by Gemini or the admin (Post creation): used instead of the default
-    photo: Optional[str] = None       # picture posted as a photo instead of a link card (Facebook queue posts: the share card)
 
 
 def hashtag(keyword: str) -> Optional[str]:
@@ -263,13 +262,11 @@ class Facebook(_Meta):
     async def check(self, token, row):
         return (await _call("GET", self._graph(row["external_id"]), params={"fields": "name", "access_token": token}))["name"]
 
-    # Photo posts: link-card previews often showed no picture (Facebook drops small og:images), so the publishing queue posts the
-    # site's share card (post.photo) and Post creation its rendered post image, as a photo with the link in the caption.
-    # Without a picture, or when Facebook refuses it, the post is a link with Facebook's clickable card.
+    # The publishing queue SHARES the article: a link post, so Facebook shows its clickable card (the page's og:image, title and
+    # domain). Post creation PUBLISHES an update: its rendered post image as a photo, with the link in the caption; if Facebook
+    # refuses the picture it becomes a link post.
     @staticmethod
     def card(post: Post) -> Optional[str]:
-        if post.photo:
-            return post.photo
         return post.image_url if post.image_url and "/post-image/" in post.image_url else None
 
     def attaches_link(self, post):

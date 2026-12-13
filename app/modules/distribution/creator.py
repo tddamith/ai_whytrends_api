@@ -21,6 +21,7 @@ API = "https://generativelanguage.googleapis.com/v1beta/models"
 _transport: Optional[httpx.AsyncBaseTransport] = None     # tests inject a fake Gemini here
 
 STYLES = ("photo", "facts", "brand")
+CARD_DESIGN = 2   # bump when the website redraws its post images: a new URL, so browsers, Cloudflare and platforms drop the old picture
 TEMPLATES = ("classic", "headline", "split")   # post image layouts (website src/app/post-image/[id]); classic = the original card
 RETRY_AFTER = timedelta(hours=1)      # automatic writing: how long a story Gemini failed on waits
 TONES = {"calm": "clear and calm", "friendly": "warm and friendly", "punchy": "short and punchy"}
@@ -238,8 +239,8 @@ def card_url(article_id: str, creation: dict, platform: str, template: str = "cl
     base = s.distribution_site_url.rstrip("/")
     if not (s.distribution_post_cards and base and creation.get("updated_at")):
         return None
-    return f"{base}/post-image/{article_id}?v={int(aware(creation['updated_at']).timestamp())}&size={'portrait' if platform == 'pinterest' else 'square'}" + (
-        f"&t={template}" if template in TEMPLATES and template != "classic" else "")
+    return (f"{base}/post-image/{article_id}?v={int(aware(creation['updated_at']).timestamp())}&size={'portrait' if platform == 'pinterest' else 'square'}"
+            f"&t={template if template in TEMPLATES else 'classic'}&d={CARD_DESIGN}")
 
 
 def post_for(item: dict, creation: Optional[dict], platform: str, url: str, fmt: str = "image", template: str = "classic") -> Post:
