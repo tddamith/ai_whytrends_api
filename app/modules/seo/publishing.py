@@ -68,6 +68,8 @@ async def publish(db, art: Dict[str, Any], publish_at: Optional[datetime], break
         "publication.scheduled_at": None, "publication.unpublished_at": None, "publication.breaking": breaking, "publication.schedule_error": None, "updated_at": now}})
     await invalidate_trend_cache()
     await notify_web([live["slug"]] + live["slug_history"])
+    from app.modules.social_posts.service import on_publish       # local import: it imports this module
+    await on_publish(db, art["_id"])                              # queues only; the scheduler writes the post
     return await db[SEO_ARTICLES].find_one({"_id": art["_id"]})
 
 

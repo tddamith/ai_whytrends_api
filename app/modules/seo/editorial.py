@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 
-from app.core.database import SEO_ARTICLES, get_db
+from app.core.database import SEO_ARTICLES, SOCIAL_POSTS, get_db
 from app.modules.collector.countries import COUNTRIES
 from app.modules.seo.public import CACHE, PUBLISHED, iso, ip_limit, related_docs, sort_pub
 
@@ -21,7 +21,7 @@ def country_name(code: Optional[str]) -> Optional[str]:
     return (COUNTRIES.get(code or "") or {}).get("name") if code else None
 
 
-def to_story(d: Dict[str, Any], related_slugs: List[str]) -> Dict[str, Any]:
+def to_story(d: Dict[str, Any], related_slugs: List[str], card_url: Optional[str] = None) -> Dict[str, Any]:
     l, c = d["live"], d["live"]["content"]
     verified = [f for f in c.get("facts", []) if f.get("tier") == "verified"]
     sources = c.get("sources", [])
@@ -42,7 +42,7 @@ def to_story(d: Dict[str, Any], related_slugs: List[str]) -> Dict[str, Any]:
         # optional extensions (web StoryContent)
         "categoryName": c["category"], "categorySlug": c["category_slug"], "country": d["geo"], "language": d["language"], "breaking": bool(l.get("breaking")),
         "faqs": [{"question": f["question"], "answerHtml": f["answer_html"]} for f in c.get("faqs", [])], "image": img, "reportingNotes": c.get("uncertainty_notes", []),
-        "tags": c.get("tags", []), "publishers": pubs,
+        "tags": c.get("tags", []), "publishers": pubs, "ogCard": card_url,
     }
 
 
@@ -59,4 +59,5 @@ async def story(response: Response, slug: str = Path(..., pattern=r"^[a-z0-9]+(?
     d = await db[SEO_ARTICLES].find_one({**PUBLISHED, "live.slug": slug})
     if not d:
         raise HTTPException(404, "Article not found")
-    return to_story(d, [x["live"]["slug"] for x in await related_docs(db, d, 3)])
+    made = await db[SOCIAL_POSTS].find_one({"_id": d["_id"]}, {"og_card_url": 1}) or {}
+    return to_story(d, [x["live"]["slug"] for x in await related_docs(db, d, 3)], made.get("og_card_url"))

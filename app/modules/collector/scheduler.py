@@ -29,6 +29,16 @@ async def tick(db) -> list:
     except Exception:  # noqa: BLE001
         log.exception("scheduled publishing failed")
     try:
+        from app.modules.distribution.queue import run_autopilot
+        await run_autopilot(db)        # social autopilot: hourly queue rebuild + due posts
+    except Exception:  # noqa: BLE001
+        log.exception("distribution autopilot failed")
+    try:
+        from app.modules.social_posts.service import run_jobs
+        await run_jobs(db)             # Claude social posts waiting to be written
+    except Exception:  # noqa: BLE001
+        log.exception("social post jobs failed")
+    try:
         await run_seo_refresh(db)      # keywords + website sitemap refresh, every SEO_REFRESH_MINUTES
     except Exception:  # noqa: BLE001
         log.exception("seo refresh failed")

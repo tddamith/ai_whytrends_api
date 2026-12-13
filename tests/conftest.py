@@ -15,8 +15,19 @@ os.environ["EXTRA_RSS_SOURCES"] = "[]"
 os.environ["ENABLE_SCHEDULER"] = "false"
 os.environ["FETCH_HOST_DELAY_SECONDS"] = "0"
 os.environ["OPENAI_API_KEY"] = ""
+os.environ["GEMINI_API_KEY"] = ""
+os.environ["ANTHROPIC_API_KEY"] = ""
+os.environ["AUTO_POST_FACEBOOK"] = "false"
 os.environ["WEB_REVALIDATE_URL"] = ""
 os.environ["WEB_REVALIDATE_SECRET"] = ""
+for _name in ("ADMIN_EMAIL", "ADMIN_TOTP_SECRET", "AUTH_SECRET", "RESEND_API_KEY", "MAIL_FROM"):
+    os.environ[_name] = ""
+os.environ["AUTH_LOG_CODES"] = "false"
+# Social distribution: tests set their own app keys and queue source; a developer's real ones must not leak in.
+os.environ["DISTRIBUTION_QUEUE_SOURCE"] = "keywords"
+os.environ["DISTRIBUTION_DAY_ZONE"] = "America/New_York"
+for _name in ("META_FACEBOOK_CONFIG_ID", "META_INSTAGRAM_CONFIG_ID"):
+    os.environ[_name] = ""
 
 import fakeredis.aioredis  # noqa: E402
 import httpx  # noqa: E402

@@ -160,7 +160,7 @@ Publishing copies the approved working copy into an immutable **`live` snapshot*
 `GET /api/public/v1/social/trending?limit=10` (public, no key, per-IP rate limit, `limit` 1-25). Source is Reddit's public JSON (`SOCIAL_REDDIT_SUBREDDITS`, default `popular`; use `news+worldnews` to narrow). NSFW and stickied posts are dropped, results are sorted by score, and only whitelisted fields are returned (`id, title, subreddit, url, domain, score, comments, thumbnail, flair, created_at, platform`). Cached in Redis for `SOCIAL_CACHE_SECONDS`. If Reddit is unreachable or blocks the server's IP the endpoint returns `503` + `Retry-After`; the site should hide the section. Code: `app/modules/social/`.
 
 ## Headlines in the database + automatic SEO upkeep (every 30 minutes)
-- **Every headline is saved.** The collector writes each news item of each trending topic to `headline_articles` (one doc per URL, `_id` = first 24 hex of sha1(url), the same id the website puts in `/news/{slug}-{id}`). Nothing is deleted unless `HEADLINE_KEEP_DAYS` > 0 (default 365; 0 = forever). `GET /api/public/v1/headlines/{id}` returns one, so a story page still opens after it leaves the live feed.
+- **Every headline is saved.** The collector writes each news item of each trending topic to `headline_articles` (one doc per URL, `_id` = first 24 hex of sha1(url), the same id the website puts in `/news/{slug}-{id}`). Nothing is deleted unless `HEADLINE_KEEP_DAYS` > 0 (default 0 = forever). The website also sends every headline it links with `POST /api/v1/headlines` (scope `news:discover`, up to 50 per call); `python -m scripts.import_trend_archive <trend-archive.json>` copies its older local archive in. `GET /api/public/v1/headlines/{id}` returns one, so a story page still opens after it leaves the live feed.
 - **Every `SEO_REFRESH_MINUTES` (default 30) the worker** (`python -m app.worker`, or `ENABLE_SCHEDULER=true`) runs `modules/seo/auto.py`: rebuilds `trend_keywords` from the stored topics (merged across countries, `active` while seen in the last `KEYWORD_ACTIVE_HOURS`), prunes old headlines, then POSTs `WEB_REVALIDATE_URL` with `x-revalidate-secret: WEB_REVALIDATE_SECRET` so the website rebuilds its sitemap and trend pages. Result and time are stored in `scheduler_state` (`_id: seo_refresh`). Safe with several workers (Redis lock).
 - `GET /api/public/v1/seo/keywords?limit=&country=` lists the active keywords. Traffic is Google Trends' lower-bound bucket, **not** search volume (that needs Google Ads, see Phase 4).
 - Needs the worker running continuously in production. `ENABLE_SCHEDULER` is false by default.
@@ -171,3 +171,95 @@ Creates many original articles through the normal pipeline (research -> keywords
 - `--run --count N`: writes drafts and leaves them `pending_review` for an editor.
 - `--run --publish --per-day 3`: also approves articles that pass the check (400+ words) and schedules them, 3 a day. Failing ones stay drafts.
 - Results are written to `scripts/batch_report.json`. Start small: `--run --count 3`, read the drafts, then scale up.
+
+## Admin sign-in (`/api/v1/admin-auth/*`)
+One owner account: emailed 6-digit code, then an authenticator code, then a server-side session. Called by the website's server only, with a key holding `admin:auth`.
+
+| `POST` | body | `status` |
+|---|---|---|
+| `/email-code` | `email remember previous ip` | `sent` (+`challenge`), `bad_email`, `locked`, `mail_failed` |
+| `/verify-code` | `token code ip` | `ok` (+`pending`), `wrong` (+`tries_left`), `expired`, `locked` |
+| `/verify-totp` | `token code ip` | `ok` (+`session max_age remember`), `wrong`, `expired`, `locked` |
+| `/session` | `token` | returns `{configured, valid}` |
+| `/sign-out` | `token` | 204 |
+
+Setup: `.venv/bin/python -m scripts.admin_setup`, put the lines in `.env`, add Resend settings (or `AUTH_LOG_CODES=true` locally), restart. Limits (15 minutes): 5 wrong tries per address, 30 in total; 5 code emails per address, 20 in total. Codes last 10 minutes and work once; sessions last 8 hours or 30 days. Code: `app/modules/admin_auth/`.
+
+## Social distribution · Connected accounts (`/api/v1/distribution/*`)
+Backs the website's `/dashboard/distribution/accounts`. Called by the website's server only, with a key holding `distribution:accounts` **and** the admin's session token in `X-Admin-Session` (401 without a valid one).
+
+| Method | Path | body | returns |
+|---|---|---|---|
+| `GET` | `/accounts` | | `accounts[]` (`id platform name kind workspace status access_until expires_in_days last_sync_at connected_at last_error`), `platforms[]` (`configured`), `summary` |
+| `POST` | `/accounts/connect` | `platform workspace` | `ok` + `authorize_url` (send the browser there), `not_configured` |
+| `POST` | `/oauth/callback` | `state code error` (from the callback page's query) | `ok` + `accounts`, `expired`, `denied`, `platform_error`, `no_accounts` |
+| `POST` | `/accounts/{id}/sync` | | `result` `ok` / `reconnect_needed` / `platform_error` + `account` |
+| `POST` | `/accounts/{id}/reconnect` | | same as connect |
+| `PATCH` | `/accounts/{id}` | `workspace` | the account |
+| `DELETE` | `/accounts/{id}` | | `deleted`, `revoked_at_platform` (false: also remove the app in the platform's settings) |
+
+`status`: `connected`, `expiring` (access ends within `DISTRIBUTION_EXPIRY_WARN_DAYS`), `reconnect_needed` (revoked, or expired with no refresh token). Official OAuth only: Facebook Pages + Instagram Business (one Meta app), X (PKCE), LinkedIn Pages, Pinterest, Reddit. Tokens are encrypted with `DISTRIBUTION_TOKEN_KEY` and never returned. **Meta (Facebook / Instagram) setup:** the app needs the Page permissions (`pages_show_list`, `pages_read_engagement`, `pages_manage_posts`; Instagram adds `instagram_basic`, `instagram_content_publish`, `business_management`) added in its use cases. A Business-type app also needs a *Facebook Login for Business* configuration with those permissions: put its id in `META_FACEBOOK_CONFIG_ID` (and optionally `META_INSTAGRAM_CONFIG_ID`), and the sign-in sends `config_id` instead of `scope`. Without that, Facebook answers "Invalid Scopes". The OAuth `state` works once, for 10 minutes, in the admin session that started it. Settings: `.env.example`. Code: `app/modules/distribution/`.
+
+## Social distribution · Overview (`GET /api/v1/distribution/overview`)
+Backs the website's `/dashboard/distribution`. Key scope `distribution:queue` + `X-Admin-Session`. Read-only; nothing calls a platform.
+
+Returns `autopilot` (paused, last run, next rebuild), `accounts` (`summary`, `attention[]` expiring / reconnect needed, `queued_affected` = upcoming posts on those accounts), `kpis` (`articles_7d` and `articles_prev_7d` = distinct articles with a published send, `scheduled` + `next_at`, `published_7d`, `failed_7d`, `missed_7d`, `success_rate`), `upcoming[]` (next 5 slots not started: article, keyword, country, platforms, state), `activity[]` (last 8 finished sends), `platforms[]` (healthy accounts, published / failed in 7 days) and `setup` (accounts connected, countries chosen + on, accounts tied to a country, pace rules saved, autopilot on). Reach, engagement and clicks are not collected. Code: `app/modules/distribution/overview.py`.
+
+## Social distribution · Publishing queue (`/api/v1/distribution/queue`)
+Backs `/dashboard/distribution/queue`. Key scope `distribution:queue` + `X-Admin-Session`. Every action returns the full page data (same as `GET`).
+
+| Method | Path | body |
+|---|---|---|
+| `GET` | `` | → `autopilot` (paused, last run, next rebuild, published/failed today), `rules`, `countries[]` (on, accounts, trending count), `hours[]` (3 × items with rank, slot, keyword, article, score + `parts`, `sends[]` per account with status, `state`), `skipped[]` (with reason), `rising[]`, `runs[]` today |
+| `POST` | `/pause` | `paused` |
+| `POST` | `/rebuild` | |
+| `PUT` | `/countries/{code}` | `on` (`WW` = Worldwide accounts) |
+| `PUT` | `/rules` | any of `weights{volume,growth,freshness,coverage} threshold per_hour gap_minutes hours_ahead source top_n max_per_day`. `max_per_day` 0–200 (0 = no limit): stories per calendar day in `DISTRIBUTION_DAY_ZONE` (default America/New_York); one story counts once however many accounts it goes to, posts already out or scheduled that day count, failed / missed ones don't; slots past the limit stay empty (skip reason "Daily limit reached"); `autopilot.posts_today` shows the count. `gap_minutes` 5–60; `per_hour × gap_minutes` must fit in an hour (422 otherwise), so slots never spill into the next hour. |
+| `POST` | `/items/{id}/skip` | (409 once it is going out) |
+| `PUT` | `/keywords/{id}/pin` | `pinned` |
+| `POST` | `/items/{id}/generate` | → page + `gemini` (true: written by Gemini via the creator; false: no `GEMINI_API_KEY`, the default caption was saved). Rows carry `written`. |
+| `POST` | `/items/{id}/publish-now` | `key` (idempotency key, 8–64 of `A-Za-z0-9_-`, one per click) → page + `repeat`. Sends this item now (or its failed / missed sends again: Retry), even while paused; other items keep their slots. Same key again = no action; 409 when nothing is left to send or no account is connected. |
+
+How it runs: the scheduler (`python -m app.worker`) rebuilds once an hour and sends due posts each tick. A keyword is queued only with a published BuzzWhy article, a country that is on, a healthy account, no share in the last 24 hours, and score ≥ threshold (pins skip the threshold). Score = weighted volume (Google Trends traffic bucket, log scale), growth (collector history; 50 when unknown), freshness, coverage (headline count). Accounts are matched to countries by their workspace (`Worldwide`, `Sri Lanka`, `LK`, `USA`…). Slots already due or sending are locked. **Starts paused**: nothing is posted until Resume. Paused posts show `held`; ones held over 2 hours are dropped as `missed`, never posted late. Posting: Facebook Page, Instagram (needs the article's featured image), X, LinkedIn Page, Reddit (the account's own profile); Pinterest is listed under `not_sent` (board choice not built). Captions (`providers.caption`): `Why is “Keyword” trending?`, the headline, `👉 Read why it’s trending` (with the link on X and Instagram, which have no link card; X counts it as 23 characters), then `#Keyword #Trending #BuzzWhy`; within each platform's limit the headline is shortened first, then the hashtags and the hook are dropped. Reddit and Pinterest titles stay the plain headline. The keyword hashtag sits on the caption's first line (also added to Gemini / hand-written captions). **Facebook posts are photo posts**: the creator's post card, else the website's share card `/og/news/{slug}`, else the story photo, with the link in the caption; a refused picture tries the next, and only when all fail is it a link post (a network error is never retried, so nothing posts twice). **Story per keyword:** a written BuzzWhy article when one exists; otherwise the keyword's newest trending headline from `headline_articles` (the website's "Top stories", linked as `{DISTRIBUTION_SITE_URL}/news/{kebab-title}-{headline id}`, same slug rule as the website's `articleSlug`), preferring a country that is on in the keyword's own order (USA gets a US story), then one with a picture. Items carry `article.source` `article` / `headline`. **Source:** `DISTRIBUTION_QUEUE_SOURCE` (or `source` via `PUT /queue/rules`): `keywords` (default; scored keyword list) or `trending` (each turned-on country's current Google Trends list from `trending_topics`, top `top_n` = 10 by traffic then newest, the website's "N trending searches" per country; each posted with its lead news story; threshold ignored; a country whose list is over 3 hours old is left out). **Preview:** with no healthy account at all the queue is still built (items have `preview: true`, no sends; `autopilot.preview` is true), so nothing is posted and previews never count as duplicates. Code: `app/modules/distribution/queue.py`.
+
+## Social distribution · Article distribution (`/api/v1/distribution/articles`)
+Backs `/dashboard/distribution/articles`. Key scope `distribution:articles` + `X-Admin-Session`.
+
+| Method | Path | body / query | returns |
+|---|---|---|---|
+| `GET` | `` | `country` (ISO code) `category` `status` `q` `limit` `offset` | `items[]` (article, `status`, `excluded`, `accounts[]` with each account's latest send, `available`), `counts`, `filters`, `synced_at` |
+| `POST` | `/share` | `article_ids[]` (≤50), `account_ids[]` (omit = every healthy account), `at` (omit = now; future ISO time with timezone = schedule) | per article: `queued[]` (with result when sent now), `skipped[]` with reason |
+| `POST` | `/exclude` | `article_ids[]`, `excluded` | `updated`, `not_found`, `cancelled` (scheduled sends cancelled) |
+| `GET` | `/{id}/preview` | | per account: exact `text`, `length`/`limit`, tracking `link`, `can_send` + `reason` |
+
+`status`: `not_shared`, `scheduled`, `partly_shared`, `published` (every healthy account that can take it has it), `failed`, `excluded`. The list reads the published `seo_articles` directly (no copy to sync). An article is never sent twice to the same account (shared or scheduled accounts are skipped; failed ones can be retried). Hand shares go out even while the autopilot is paused, and autopilot rebuilds never touch them. Excluded articles are skipped by Share now and the autopilot. Code: `app/modules/distribution/articles.py`.
+
+## Social distribution · Calendar (`/api/v1/distribution/calendar`)
+Backs `/dashboard/distribution/calendar`. Same posts as the queue over time, so the same scope: `distribution:queue` + `X-Admin-Session`.
+
+| Method | Path | body / query | returns |
+|---|---|---|---|
+| `GET` | `` | `start` `end` (YYYY-MM-DD, ≤62 days) `tz` (IANA, default UTC) `platform` | `posts[]` (one per account: `at`, local `day`, `platform`, `account_name`, `status`, `source` autopilot/manual, `keyword`, `article`, `post_url`, `error`, `movable`), `days[]` (counts per day), `totals`, `today` |
+| `PATCH` | `/posts/{id}` | `date` (keeps the local time of day; drag to another day) **or** `at` (exact time with timezone), `tz` | `{status, post}`; 409 published/failed/going out, 422 past |
+| `DELETE` | `/posts/{id}` | | cancels a post that has not gone out (409 otherwise) |
+
+`status`: `published`, `scheduled`, `held` (autopilot post due while paused), `sending`, `failed`, `missed`; cancelled posts are not shown. Moving an autopilot post makes it hand-scheduled: the hourly rebuild no longer moves or drops it, and like other hand shares it goes out even while the autopilot is paused. Autopilot posts exist only for the hours the queue has built (3 ahead by default), so later days show hand-scheduled posts only. Code: `app/modules/distribution/calendar.py`.
+
+## Visitor behaviour (`/api/v1/behaviour/*`)
+
+How each anonymous visitor behaves and what they like. The website has no reader accounts, so a "user" is a random id
+(16-64 characters) that the website makes for a browser. Only the website's server calls this.
+
+| Call | Scope | Does |
+|---|---|---|
+| `POST /events` | `behaviour:write` | `{"events": [{"visitor_id", "type", "key", ...}]}`, up to 50 |
+| `GET /visitors` | `behaviour:read` | visitors, most recently active first |
+| `GET /visitors/{id}` | `behaviour:read` | `behaviour` (loyalty, visits, read time, busiest hours) and `likes` (categories, countries, topics, tags, searches) |
+| `DELETE /visitors/{id}` | `behaviour:read` | erase that visitor |
+
+Event types: `view`, `read` (with `seconds`), `click`, `share` (these need `key`) and `search` (needs `query`).
+Category, tags, country and topic are filled in from the published article behind `key`; send `category`/`country` for
+other pages. Newer and stronger actions weigh more. No IP address is stored, email addresses and long numbers are removed
+from searches, and events are deleted after `BEHAVIOUR_RETENTION_DAYS` (90).
+
+Keys: `python -m scripts.create_key web-behaviour behaviour:write` and `python -m scripts.create_key analyst behaviour:read`.

@@ -2,11 +2,18 @@ from urllib.parse import quote
 from functools import lru_cache
 from typing import Any, Dict, List
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _comment_is_empty(cls, v: Any) -> Any:
+        """`KEY=   # note` (dotenv and `docker --env-file` both hand over the note as the value) means KEY is empty."""
+        return "" if isinstance(v, str) and v.lstrip().startswith("#") else v
 
     mongodb_uri: str = "mongodb://localhost:27017"
     mongodb_db: str = "whytrends"
@@ -17,6 +24,14 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 60
     max_body_bytes: int = 64 * 1024
     expose_docs: bool = False
+
+    # ---- Admin sign-in (python -m scripts.admin_setup) ----
+    admin_email: str = ""
+    admin_totp_secret: str = ""               # base32, shared with the authenticator app
+    auth_secret: str = ""                     # 32+ characters; changing it ends every session
+    resend_api_key: str = ""
+    mail_from: str = ""                       # verified sender, e.g. "BuzzWhy <no-reply@your-domain>"
+    auth_log_codes: bool = False              # local development only: print the emailed code in the log
 
     # ---- Redis (cache + distributed lock) ----
     redis_url: str = ""                       # full URL; if empty it is built from the REDIS_* parts below
@@ -32,7 +47,7 @@ class Settings(BaseSettings):
     scheduler_tick_seconds: int = 30
     seo_refresh_minutes: int = 30            # how often keywords are rebuilt and the website is told to refresh its sitemap
     keyword_active_hours: int = 24           # a keyword stays "active" this long after it was last seen trending
-    headline_keep_days: int = 365            # headlines older than this (and no longer trending) are deleted; 0 keeps forever
+    headline_keep_days: int = 0              # 0 keeps every headline forever; above 0, older ones (no longer trending) are deleted
     web_revalidate_url: str = ""             # e.g. https://getbuzzwhy.com/api/revalidate ; empty = skip the website refresh call
     web_revalidate_secret: str = ""          # must match REVALIDATE_SECRET on the website
     collect_concurrency: int = 5
@@ -91,6 +106,7 @@ class Settings(BaseSettings):
     web_revalidate_url: str = ""              # e.g. https://whytrends.com/api/revalidate  (called after publish/unpublish; best effort)
     web_revalidate_secret: str = ""
     public_rate_limit_per_minute: int = 240   # per client IP, public read API
+    behaviour_retention_days: int = 90        # visitor events are deleted this long after they happen
     featured_image_hosts: List[str] = []      # https hosts editors may use for featured images (must match the web app IMAGE_HOSTS)
     news_sitemap_hours: int = 48              # Google News sitemap only lists articles this recent
     trusted_domains: Dict[str, str] = {       # editor-maintained priors, shown as 'editor_assigned' (NOT a fact-check)
@@ -103,6 +119,44 @@ class Settings(BaseSettings):
     social_cache_seconds: int = 300
     social_max_items: int = 50                # posts fetched from Reddit per refresh
     social_user_agent: str = "web:com.whytrends.api:v1.0 (by /u/whytrends)"  # Reddit blocks generic agents: use a descriptive one
+
+    # ---- Social distribution · Connected accounts (official OAuth per platform) ----
+    gemini_api_key: str = ""                  # https://aistudio.google.com/apikey ; empty = no post creation, default captions
+    gemini_model: str = "gemini-flash-latest"
+    distribution_post_cards: bool = True      # post the website's rendered card (/post-image/{id}) instead of the article photo
+    distribution_redirect_url: str = ""       # the website page each platform sends the admin back to, e.g. https://getbuzzwhy.com/dashboard/distribution/accounts/callback
+    distribution_token_key: str = ""          # 32+ characters; encrypts stored platform tokens. Changing it means reconnecting every account
+    distribution_expiry_warn_days: int = 7
+    distribution_site_url: str = ""          # public website, e.g. https://getbuzzwhy.com ; posts link to {site}/news/{slug}    # "Expires in N days" shows this long before a token runs out
+    meta_app_id: str = ""                     # one Meta app serves Facebook Pages and Instagram Business
+    meta_app_secret: str = ""
+    meta_graph_version: str = "v21.0"
+
+    # ---------------- social posts written by Claude (app/modules/social_posts) ----------------
+    anthropic_api_key: str = ""
+    claude_model: str = "claude-sonnet-5-5"
+    anthropic_max_tokens: int = 1024
+    auto_post_facebook: bool = False          # post a newly published article's card to the connected Page by itself
+    og_render_url: str = ""                   # the website's card renderer; default: DISTRIBUTION_SITE_URL + /api/og-card
+    og_render_secret: str = ""                # same value as OG_RENDER_SECRET in the website
+    # Facebook Login for Business: the configuration id (App dashboard > Facebook Login for Business > Configurations) that grants the
+    # Page / Instagram permissions. When set it is sent as config_id instead of a scope list, which Business apps require.
+    # Where the publishing queue picks stories from unless changed in its rules: "keywords" (scored SEO keyword list) or
+    # "trending" (each country's current Google Trends list, top 10, the website's "N trending searches" per country).
+    distribution_queue_source: str = "keywords"
+    # The calendar day "Maximum posts per day" counts in (an IANA zone; the site's own zone by default).
+    distribution_day_zone: str = "America/New_York"
+    meta_facebook_config_id: str = ""
+    meta_instagram_config_id: str = ""         # optional: a second configuration with the Instagram permissions
+    x_client_id: str = ""
+    x_client_secret: str = ""
+    linkedin_client_id: str = ""
+    linkedin_client_secret: str = ""
+    linkedin_api_version: str = "202511"      # YYYYMM; LinkedIn retires versions after about a year
+    pinterest_client_id: str = ""
+    pinterest_client_secret: str = ""
+    reddit_client_id: str = ""
+    reddit_client_secret: str = ""
 
 
 def build_redis_url(s: "Settings") -> str:

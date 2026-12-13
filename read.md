@@ -1,4 +1,4 @@
-.venv/bin/uvicorn app.main:app
+.venv/bin/uvicorn app.main:app --port 8002
 
 
 • python3 -m venv venv

@@ -9,7 +9,7 @@ from typing import Any, Deque, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 
 from app.core.config import get_settings
-from app.core.database import HEADLINES, SEO_ARTICLES, TOPICS, TREND_KEYWORDS, aggregate, get_db, utcnow
+from app.core.database import DIST_CREATIONS, HEADLINES, SEO_ARTICLES, TOPICS, TREND_KEYWORDS, aggregate, get_db, utcnow
 from app.core.redis import cached_json
 from app.modules.collector.countries import COUNTRIES
 from app.modules.news.textsim import cosine, tfidf
@@ -183,15 +183,25 @@ async def headline(response: Response, headline_id: str = Path(..., pattern=r"^[
         d = await db[HEADLINES].find_one({"_id": headline_id})
         if not d:
             return None
-        t = await db[TOPICS].find_one({"_id": d.get("topic_id")}) or {}
+        t = await db[TOPICS].find_one({"_id": d.get("topic_id")}) or d.get("trend") or {}   # "trend": saved by the website
         return {"id": d["_id"], "title": d["title"], "url": d["url"], "source": d.get("source"), "image": d.get("image"), "country": d.get("country"), "countries": d.get("countries", []),
                 "category": d.get("category"), "keyword": d.get("keyword"), "first_seen": iso(d.get("first_seen")), "last_seen": iso(d.get("last_seen")),
-                "topic": {"keyword": t.get("keyword"), "approx_traffic": t.get("approx_traffic"), "traffic_label": t.get("approx_traffic_label"), "published_at": iso(t.get("published_at")),
+                "topic": {"keyword": t.get("keyword"), "approx_traffic": t.get("approx_traffic"), "traffic_label": t.get("approx_traffic_label") or t.get("traffic_label"), "published_at": iso(t.get("published_at")),
                           "image": t.get("image")} if t else None}
     data = await _cached("headline", {"id": headline_id}, load, response)
     if data is None:
         raise HTTPException(404, "Headline not found")
     return data
+
+
+@router.get("/post-cards/{article_id}", dependencies=[Depends(ip_limit)])
+async def post_card(response: Response, article_id: str = Path(..., pattern=r"^[A-Za-z0-9_-]{1,64}$"), db=Depends(get_db)):
+    """The text on a social post image; the website renders it at /post-image/{id}. Only what gets posted publicly anyway."""
+    d = await db[DIST_CREATIONS].find_one({"_id": article_id})
+    if not d or not d.get("headline"):
+        raise HTTPException(404, "No post image for this story")
+    response.headers["Cache-Control"] = CACHE
+    return {"headline": d["headline"], "tag": d.get("tag") or "", "facts": d.get("facts") or [], "style": d.get("style") or "photo", "image_url": d.get("image_url")}
 
 
 @router.get("/seo/keywords", dependencies=[Depends(ip_limit)])
