@@ -21,6 +21,7 @@ API = "https://generativelanguage.googleapis.com/v1beta/models"
 _transport: Optional[httpx.AsyncBaseTransport] = None     # tests inject a fake Gemini here
 
 STYLES = ("photo", "facts", "brand")
+TEMPLATES = ("classic", "headline", "split")   # post image layouts (website src/app/post-image/[id]); classic = the original card
 RETRY_AFTER = timedelta(hours=1)      # automatic writing: how long a story Gemini failed on waits
 TONES = {"calm": "clear and calm", "friendly": "warm and friendly", "punchy": "short and punchy"}
 HEADLINE_MAX, TAG_MAX, SOURCE_MAX = 70, 40, 6000
@@ -147,7 +148,7 @@ def _clean(data: dict, source: str, platforms: List[str], headline: str) -> dict
 async def publish_settings(db) -> dict:
     """Post creation's own publishing settings (the publishing queue has its own). Automatic publishing is off until chosen."""
     row = await db[DIST_SETTINGS].find_one({"_id": "creator"}) or {}
-    defaults = {"platforms": list(PROVIDERS), "format": "image", "style": "photo", "tone": "calm", "auto": False}
+    defaults = {"platforms": list(PROVIDERS), "format": "image", "style": "photo", "template": "classic", "tone": "calm", "auto": False}
     return {k: row.get(k, v) for k, v in defaults.items()}
 
 
@@ -225,17 +226,19 @@ async def save(db, item: dict, captions: Optional[Dict[str, str]] = None, headli
 
 # ------------------------------------------------------------------ what gets posted
 
-def card_url(article_id: str, creation: dict, platform: str) -> Optional[str]:
-    """The website's rendered post image (src/app/post-image/[id]). The version makes platforms fetch a changed card again."""
+def card_url(article_id: str, creation: dict, platform: str, template: str = "classic") -> Optional[str]:
+    """The website's rendered post image (src/app/post-image/[id]). The version makes platforms fetch a changed card again;
+    the template is part of the URL, so a new template is a new picture too."""
     s = get_settings()
     base = s.distribution_site_url.rstrip("/")
     if not (s.distribution_post_cards and base and creation.get("updated_at")):
         return None
-    return f"{base}/post-image/{article_id}?v={int(aware(creation['updated_at']).timestamp())}&size={'portrait' if platform == 'pinterest' else 'square'}"
+    return f"{base}/post-image/{article_id}?v={int(aware(creation['updated_at']).timestamp())}&size={'portrait' if platform == 'pinterest' else 'square'}" + (
+        f"&t={template}" if template in TEMPLATES and template != "classic" else "")
 
 
-def post_for(item: dict, creation: Optional[dict], platform: str, url: str, fmt: str = "image") -> Post:
+def post_for(item: dict, creation: Optional[dict], platform: str, url: str, fmt: str = "image", template: str = "classic") -> Post:
     """fmt "image": the rendered post image, when there is one. "link": no rendered image, so the platform shows the article's card."""
     art = item["article"]
     c = creation or {}
-    return Post(art["headline"], url, (card_url(art["id"], c, platform) if fmt == "image" else None) or art.get("image_url"), item.get("keyword"), (c.get("captions") or {}).get(platform))
+    return Post(art["headline"], url, (card_url(art["id"], c, platform, template) if fmt == "image" else None) or art.get("image_url"), item.get("keyword"), (c.get("captions") or {}).get(platform))

@@ -34,6 +34,8 @@ WORLDWIDE = "WW"
 PLATFORM_ORDER = list(PROVIDERS)
 SEND_STAGGER = timedelta(minutes=5)          # the 2nd account of a slot posts 5 minutes after the 1st, and so on
 DUPLICATE_WINDOW = timedelta(hours=24)
+STUCK_AFTER = timedelta(minutes=10)        # a send still "sending" after this was interrupted (restart, crash)
+SCHEDULER_LATE = timedelta(minutes=3)      # no autopilot tick for this long: the page says the scheduler isn't running
 MISSED_AFTER = timedelta(hours=2)          # a held post older than this is dropped on resume, not posted late
 DEFAULTS: Dict[str, Any] = {
     "paused": True,                          # nothing is published until the admin presses Resume
@@ -404,6 +406,7 @@ async def rebuild(db, trigger: str = "manual", now: Optional[datetime] = None) -
 async def publish_due(db, now: Optional[datetime] = None, limit: int = 20) -> Dict[str, int]:
     """Sends due posts, oldest first. Each send is claimed atomically (queued -> sending), so two workers never post it twice."""
     now = now or utcnow()
+    await close_stuck(db, now)
     paused = (await get_config(db))["paused"]
     if paused:   # pausing the autopilot holds its posts; shares the admin asked for by hand still go out
         held = await db[DIST_SENDS].count_documents({"status": "queued", "at": {"$lte": now}, "source": {"$ne": "manual"}})
@@ -413,6 +416,15 @@ async def publish_due(db, now: Optional[datetime] = None, limit: int = 20) -> Di
     missed = await db[DIST_SENDS].update_many({"status": "queued", "at": {"$lt": now - MISSED_AFTER}, "source": {"$ne": "manual"}},
                                               {"$set": {"status": "missed", "error": "Missed its slot while the autopilot was paused.", "finished_at": now}})
     return {**(await send_due(db, now, limit)), "held": 0, "missed": missed.modified_count}
+
+
+async def close_stuck(db, now: datetime) -> int:
+    """Sends left "sending" (the API restarted or crashed mid-post). Never retried by itself: the post may have gone out."""
+    res = await db[DIST_SENDS].update_many(
+        {"status": "sending", "started_at": {"$lt": now - STUCK_AFTER}},
+        {"$set": {"status": "failed", "finished_at": now,
+                  "error": "Interrupted while posting (the API restarted or timed out). Check the page on the platform before pressing Retry."}})
+    return res.modified_count
 
 
 async def send_due(db, now: datetime, limit: int = 20, extra: Optional[dict] = None) -> Dict[str, int]:
@@ -475,7 +487,7 @@ async def _send_one(db, send: dict) -> dict:
         auto = cfg["auto"] and send.get("source") != "manual" and acct["platform"] in cfg["platforms"]
         creation = await db[DIST_CREATIONS].find_one({"_id": art["id"]}) if (auto or send.get("creation")) else None
         if send.get("creation") or (auto and (creation or {}).get("updated_at")):     # Post creation: "Post now", or automatic publishing
-            post = creator.post_for(item, creation, acct["platform"], send["url"], cfg["format"])
+            post = creator.post_for(item, creation, acct["platform"], send["url"], cfg["format"], cfg["template"])
         else:                            # the publishing queue's own post (also when automatic writing has nothing for this story)
             post = Post(art["headline"], send["url"], art.get("image_url"), item.get("keyword"),
                         photo=share_card(art) if acct["platform"] == "facebook" else None)
@@ -486,15 +498,25 @@ async def _send_one(db, send: dict) -> dict:
         return {"status": "failed", "error": f"Access was withdrawn: {e}"[:300]}
     except PlatformError as e:
         return {"status": "failed", "error": str(e)[:300]}
+    except Exception as e:  # noqa: BLE001 -- any other error must still end the send, or it shows "sending" forever
+        log.exception("distribution send %s failed", send["_id"])
+        return {"status": "failed", "error": f"Unexpected error while posting ({type(e).__name__}). Retry, or check the API log."[:300]}
+
+
+async def scheduler_running(db, now: datetime) -> bool:
+    """False when no autopilot tick happened lately: nothing posts (ENABLE_SCHEDULER off and no `python -m app.worker`)."""
+    beat = await db[SCHEDULER_STATE].find_one({"_id": "distribution_tick"})
+    return bool(beat and aware(beat["at"]) >= now - SCHEDULER_LATE)
 
 
 async def run_autopilot(db) -> Optional[dict]:
     """Scheduler tick: rebuild once per hour, then publish what is due. Several workers are fine (Redis lock)."""
+    now = utcnow()
+    await db[SCHEDULER_STATE].update_one({"_id": "distribution_tick"}, {"$set": {"at": now}}, upsert=True)   # the page's "scheduler running" check
     token = await acquire_lock("distribution_autopilot", ttl_seconds=300)
     if token is None:
         return None
     try:
-        now = utcnow()
         state = await db[SCHEDULER_STATE].find_one({"_id": "distribution_queue"}) or {}
         built = None
         if aware(state.get("last_build_hour")) != _hour(now):
@@ -614,6 +636,7 @@ async def queue_view(db, now: Optional[datetime] = None) -> dict:
     day = start.replace(hour=0)
     return {
         "autopilot": {"paused": cfg["paused"], "last_run_at": aware(last[0]["at"]) if last else None, "next_rebuild_at": start + timedelta(hours=1),
+                      "scheduler_running": await scheduler_running(db, now),
                       "published_today": await db[DIST_SENDS].count_documents({"status": "published", "finished_at": {"$gte": day}}),
                       "failed_today": await db[DIST_SENDS].count_documents({"status": "failed", "finished_at": {"$gte": day}}),
                       "site_url_set": bool(get_settings().distribution_site_url), "preview": not accts,

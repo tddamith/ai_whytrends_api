@@ -360,3 +360,41 @@ async def test_the_daily_limit_resets_at_midnight_in_the_day_zone(q):
     r = rows(await built(q))
     assert [x["slot_at"][11:16] for x in r] == ["04:00", "05:00"]                         # 11 PM ET (day 1) and 12 AM ET (day 2)
     assert day_of(q.clock.now) != day_of(q.clock.now.replace(hour=5))
+
+
+# ------------------------------------------------------------------ reliability: statuses always end, scheduler health
+
+async def test_an_unexpected_error_fails_the_send_instead_of_leaving_it_sending(q, monkeypatch):
+    await built(q)
+    await q("POST", "/pause", json={"paused": False})
+
+    async def broken(*a, **k):
+        raise KeyError("id")
+    monkeypatch.setattr(providers.PROVIDERS["facebook"], "publish", broken)
+    q.clock.now = T0 + timedelta(minutes=21)
+    assert await queue.publish_due(q.db, q.clock.now) == {"published": 1, "failed": 1, "held": 0, "missed": 0}   # x still went out
+    send = await q.db[DIST_SENDS].find_one({"account_id": "fb_lk"})
+    assert send["status"] == "failed" and "Unexpected error while posting (KeyError)" in send["error"] and send["finished_at"]
+
+
+async def test_a_send_left_sending_by_a_restart_is_closed_not_reposted(q):
+    await built(q)
+    await q("POST", "/pause", json={"paused": False})
+    send = await q.db[DIST_SENDS].find_one({"account_id": "fb_lk"})
+    await q.db[DIST_SENDS].update_one({"_id": send["_id"]}, {"$set": {"status": "sending", "started_at": T0}})
+    q.clock.now = T0 + timedelta(minutes=5)                                              # still within 10 minutes: left alone
+    await queue.publish_due(q.db, q.clock.now)
+    assert (await q.db[DIST_SENDS].find_one({"_id": send["_id"]}))["status"] == "sending"
+    q.clock.now = T0 + timedelta(minutes=11)
+    await queue.publish_due(q.db, q.clock.now)
+    after = await q.db[DIST_SENDS].find_one({"_id": send["_id"]})
+    assert after["status"] == "failed" and "Check the page on the platform" in after["error"]
+    assert "facebook" not in [p[0] for p in q.fake.posts]                                # facebook was not posted again
+
+
+async def test_the_page_says_when_the_scheduler_is_not_running(q):
+    assert (await q("GET")).json()["autopilot"]["scheduler_running"] is False            # never ticked
+    await queue.run_autopilot(q.db)
+    assert (await q("GET")).json()["autopilot"]["scheduler_running"] is True
+    q.clock.now = T0 + timedelta(minutes=4)
+    assert (await q("GET")).json()["autopilot"]["scheduler_running"] is False            # silent for over 3 minutes

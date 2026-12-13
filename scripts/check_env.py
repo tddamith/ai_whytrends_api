@@ -36,6 +36,8 @@ def check(text: str):
         missing.append("AUTH_SECRET (32 characters or more)")
     if missing:
         warnings.append("Sign-in will not work. Missing: " + ", ".join(missing))
+    if env.get("ENABLE_SCHEDULER", "").lower() not in ("true", "1"):     # deploy.sh runs only the API container, no worker
+        warnings.append("ENABLE_SCHEDULER is not true: nothing runs on a timer (publishing queue posts, news collection, scheduled articles).")
     if not (env.get("SHARED_SECRET") or env.get("WEB_REVALIDATE_SECRET")):
         warnings.append("SHARED_SECRET is empty: published pages refresh only after a few minutes.")
     if not env.get("WEB_REVALIDATE_URL"):

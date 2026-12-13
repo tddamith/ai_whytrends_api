@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.config import get_settings
-from app.core.database import DIST_CREATIONS, DIST_QUEUE, DIST_SENDS, aware, get_db, utcnow
+from app.core.database import DIST_CREATIONS, DIST_QUEUE, DIST_SENDS, aware, get_db
 from app.modules.auth.dependencies import require_scope
 from app.modules.distribution import creator, queue
 from app.modules.distribution.providers import PROVIDERS
@@ -41,7 +41,7 @@ async def page_view(db) -> dict:
         row["targets"] = list(dict.fromkeys(s["account_name"] for s in row["sends"] if s["platform"] in cfg["platforms"]))
         url = queue.article_url(item["article"]["slug"], "{platform}")
         row["posts"] = [{"platform": p, "name": PROVIDERS[p].name, "limit": PROVIDERS[p].limit,
-                         "text": PROVIDERS[p].text(creator.post_for(item, c, p, url.replace("%7Bplatform%7D", p), cfg["format"])),
+                         "text": PROVIDERS[p].text(creator.post_for(item, c, p, url.replace("%7Bplatform%7D", p), cfg["format"], cfg["template"])),
                          "caption": ((c or {}).get("captions") or {}).get(p)} for p in platforms]
     s = get_settings()
     return {"gemini": {"configured": creator.configured(), "model": s.gemini_model}, "settings": cfg,
@@ -100,6 +100,7 @@ class SettingsIn(BaseModel):
     platforms: List[str] = Field(min_length=1, max_length=20)
     format: Literal["image", "link"]
     style: Literal["photo", "facts", "brand"]
+    template: Literal["classic", "headline", "split"] = "classic"
     tone: Tone
     auto: bool
 
@@ -144,7 +145,7 @@ async def publish(body: PublishIn, item_id: str = ITEM, db=Depends(get_db)):
 async def later(item_id: str = ITEM, db=Depends(get_db)):
     """Moves a post one hour on; the freed slot is filled by the next keyword. A moved post is kept by rebuilds."""
     item = await _item(db, item_id)
-    if item.get("started") or aware(item["slot_at"]) <= utcnow():
+    if item.get("started") or aware(item["slot_at"]) <= queue.utcnow():     # the queue's clock (tests fix it)
         raise HTTPException(409, "Already going out, so it can’t be moved.")
     hour = timedelta(hours=1)
     await db[DIST_QUEUE].update_one({"_id": item_id}, {"$set": {"slot_at": aware(item["slot_at"]) + hour, "moved": True}})

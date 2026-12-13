@@ -106,7 +106,7 @@ async def test_later_moves_the_post_and_a_rebuild_keeps_it(q):
 # ------------------------------------------------------------------ publishing settings
 
 def settings(**over):
-    return {"platforms": ["x"], "format": "image", "style": "brand", "tone": "punchy", "auto": False, **over}
+    return {"platforms": ["x"], "format": "image", "style": "brand", "template": "split", "tone": "punchy", "auto": False, **over}
 
 
 async def test_settings_default_to_manual_and_are_saved(q):
@@ -160,3 +160,14 @@ async def test_automatic_publishing_falls_back_to_the_queue_post_when_nothing_wa
     row = await flood(q)
     sent = await send_slot(q, row)
     assert sent and "#KalaOyaFlood" in sent[0]
+
+
+def test_the_template_is_part_of_the_post_image_url(monkeypatch):
+    from datetime import datetime, timezone
+    from app.modules.distribution import creator
+    monkeypatch.setattr(get_settings(), "distribution_site_url", "https://getbuzzwhy.com")
+    made = {"updated_at": datetime(2026, 12, 13, tzinfo=timezone.utc)}
+    assert creator.card_url("a1", made, "facebook").endswith("&size=square")                       # classic: the URL as before
+    assert creator.card_url("a1", made, "facebook", "split").endswith("&size=square&t=split")
+    assert creator.card_url("a1", made, "pinterest", "headline").endswith("&size=portrait&t=headline")
+    assert "&t=" not in creator.card_url("a1", made, "facebook", "nonsense")

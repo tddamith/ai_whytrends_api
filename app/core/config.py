@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     # ---- Collection engine ----
     enable_scheduler: bool = False          # run the scheduler inside the API process (dev); prod: `python -m app.worker`
     scheduler_tick_seconds: int = 30
+    distribution_tick_seconds: int = 20     # how often the publishing queue checks for due posts (its own loop)
     seo_refresh_minutes: int = 30            # how often keywords are rebuilt and the website is told to refresh its sitemap
     keyword_active_hours: int = 24           # a keyword stays "active" this long after it was last seen trending
     headline_keep_days: int = 0              # 0 keeps every headline forever; above 0, older ones (no longer trending) are deleted

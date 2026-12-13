@@ -29,11 +29,6 @@ async def tick(db) -> list:
     except Exception:  # noqa: BLE001
         log.exception("scheduled publishing failed")
     try:
-        from app.modules.distribution.queue import run_autopilot
-        await run_autopilot(db)        # social autopilot: hourly queue rebuild + due posts
-    except Exception:  # noqa: BLE001
-        log.exception("distribution autopilot failed")
-    try:
         from app.modules.social_posts.service import run_jobs
         await run_jobs(db)             # Claude social posts waiting to be written
     except Exception:  # noqa: BLE001
@@ -52,13 +47,30 @@ async def tick(db) -> list:
     return keys
 
 
-async def run_forever(db) -> None:
-    log.info("scheduler started")
+async def run_distribution_forever(db) -> None:
+    """The social publishing queue on its own loop: a collection run takes minutes, and posts must go out at their minute."""
+    from app.modules.distribution.queue import run_autopilot
     while True:
         try:
-            await tick(db)
+            await run_autopilot(db)    # hourly queue rebuild + due posts
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
-            log.exception("scheduler tick failed")
-        await asyncio.sleep(get_settings().scheduler_tick_seconds)
+            log.exception("distribution autopilot failed")
+        await asyncio.sleep(get_settings().distribution_tick_seconds)
+
+
+async def run_forever(db) -> None:
+    log.info("scheduler started")
+    distribution = asyncio.create_task(run_distribution_forever(db))
+    try:
+        while True:
+            try:
+                await tick(db)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                log.exception("scheduler tick failed")
+            await asyncio.sleep(get_settings().scheduler_tick_seconds)
+    finally:
+        distribution.cancel()
