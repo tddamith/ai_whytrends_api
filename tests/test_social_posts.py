@@ -182,3 +182,56 @@ async def test_publishing_queues_the_job_without_writing_the_post(env):
     await publishing.publish(env.db, art, None, False)
     d = await service.get(env.db, "c" * 24)
     assert d and d["ai_status"] == "pending" and not fake.requests
+
+
+# ------------------------------------------------------------------ the 1080x1080 post image (BuzzWhy post template)
+
+def photo_renderer(env, refuse_photo=False):
+    def handler(req: httpx.Request):
+        env.calls.append(req.url.host + req.url.path)
+        if req.url.path == "/api/og-card":
+            body = json.loads(req.content)
+            env.calls.append(("payload", body.get("summary"), body.get("highlight")))
+            return httpx.Response(200, json={"url": "https://site.test/uploads/og/kala-2.jpg", "path": "/x/kala-2.jpg",
+                                              "post_url": "https://site.test/uploads/og/kala-2-post.jpg", "post_path": "/x/kala-2-post.jpg"})
+        if req.url.path.endswith("/photos"):
+            if refuse_photo:
+                return httpx.Response(400, json={"error": {"message": "Invalid image", "code": 324}})
+            return httpx.Response(200, json={"id": "photo_1", "post_id": "page_photo_1"})
+        return httpx.Response(200, json={"id": "page_77"})
+    env.patch.setattr(card, "_transport", httpx.MockTransport(handler))
+    env.patch.setattr(providers, "_transport", httpx.MockTransport(handler))
+
+
+async def test_the_post_image_goes_out_as_a_photo_with_the_link_in_the_caption(env):
+    photo_renderer(env)
+    use(env, json.dumps(GOOD))
+    await service.enqueue(env.db, AID, "manual")
+    await service.run_jobs(env.db)
+    d = await service.get(env.db, AID)
+    assert d["post_card_url"].endswith("kala-2-post.jpg") and service.view(d)["post_card_url"] == d["post_card_url"]
+    await service.post_to_facebook(env.db, AID)
+    assert any(isinstance(c, str) and c.endswith("/photos") for c in env.calls) and not any(isinstance(c, str) and c.endswith("/feed") for c in env.calls)
+    assert (await service.get(env.db, AID))["fb_post_id"] == "page_photo_1"
+
+
+async def test_a_refused_picture_falls_back_to_a_link_post(env):
+    photo_renderer(env, refuse_photo=True)
+    use(env, json.dumps(GOOD))
+    await service.enqueue(env.db, AID, "manual")
+    await service.run_jobs(env.db)
+    await service.post_to_facebook(env.db, AID)
+    sent = [c.rsplit("/", 1)[-1] for c in env.calls if isinstance(c, str) and c.endswith(("/photos", "/feed"))]
+    assert sent == ["photos", "feed"] and (await service.get(env.db, AID))["fb_post_id"] == "page_77"
+
+
+async def test_older_posts_get_their_post_image_drawn_once_without_claude(env):
+    fake = use(env, json.dumps(GOOD))
+    await service.enqueue(env.db, AID, "manual")
+    await service.run_jobs(env.db)                                     # old renderer: no post image
+    assert (await service.get(env.db, AID)).get("post_card_url") is None
+    await env.db[SOCIAL_POSTS].update_one({"_id": AID}, {"$unset": {"post_card_url": ""}})   # as saved before this change
+    photo_renderer(env)
+    await service.run_jobs(env.db)                                     # the scheduler step draws it from the saved text
+    d = await service.get(env.db, AID)
+    assert d["post_card_url"].endswith("kala-2-post.jpg") and len(fake.requests) == 1

@@ -80,7 +80,7 @@ async def test_edited_caption_and_card_are_what_gets_published_and_survive_a_reb
     item = await q.db[DIST_QUEUE].find_one({"_id": row["id"]})
     creation = await q.db[DIST_CREATIONS].find_one({"_id": item["article"]["id"]})
     post = creator.post_for(item, creation, "instagram", "https://site.test/n")
-    assert post.image_url.startswith("https://site.test/post-image/a-flood?v=") and post.image_url.endswith("size=square")
+    assert post.image_url.startswith("https://site.test/post-image/a-flood?v=") and post.image_url.endswith("size=square&t=classic&d=2")
     res = await call(q, "POST", f"/items/{row['id']}/publish", json={"key": "creator-click-1"})   # Post creation's "Post now"
     assert res.status_code == 200, res.text
     assert any(p == "x" and "My own words" in body for p, body in q.fake.posts)

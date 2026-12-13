@@ -27,6 +27,13 @@ async def scrape(url: str, token: str) -> None:
     await _call("POST", PROVIDER._graph(""), data={"id": url, "scrape": "true", "access_token": token})
 
 
+async def post_photo(row: dict, token: str, message: str, photo_url: str) -> Dict[str, str]:
+    """A photo post: the picture shows in full in the feed (link previews drop or crop it); the link goes in the message."""
+    data = await _call("POST", PROVIDER._graph(f"{row['external_id']}/photos"), data={"url": photo_url, "caption": message, "access_token": token})
+    pid = data.get("post_id") or data["id"]
+    return {"id": pid, "url": f"https://www.facebook.com/{pid}"}
+
+
 async def post_link(row: dict, token: str, message: str, link: str) -> Dict[str, str]:
     data = await _call("POST", PROVIDER._graph(f"{row['external_id']}/feed"), data={"message": message, "link": link, "access_token": token})
     return {"id": data["id"], "url": f"https://www.facebook.com/{data['id']}"}

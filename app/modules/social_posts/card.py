@@ -29,7 +29,8 @@ def render_url() -> str:
 
 
 async def render(article: Dict[str, Any], post: Dict[str, Any], url: str = "") -> Dict[str, str]:
-    """{"url": absolute address of the saved JPG, "path": where it was written on the web server}."""
+    """{"url": the saved 1200x630 link card (og:image), "path": where it was written on the web server, and from websites that draw
+    it, "post_url": the 1080x1080 post image in the BuzzWhy post template, posted to Facebook as a photo}."""
     s = get_settings()
     target = url or render_url()
     if not target or not s.og_render_secret:
@@ -37,7 +38,10 @@ async def render(article: Dict[str, Any], post: Dict[str, Any], url: str = "") -
     background = article.get("image")
     if background_provider is not None:
         background = await background_provider.background_url(post["image_prompt"]) or background
-    payload = {"slug": article["slug"], "headline": post["card_headline"], "kicker": post["card_kicker"], "image": background}
+    excerpt = " ".join((article.get("excerpt") or "").split())
+    summary = excerpt if len(excerpt) <= 150 else excerpt[:150].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+    payload = {"slug": article["slug"], "headline": post["card_headline"], "kicker": post["card_kicker"], "image": background,
+               "summary": summary, "highlight": article.get("keyword") or ""}
     try:
         async with httpx.AsyncClient(timeout=30.0, trust_env=False, transport=_transport) as client:
             res = await client.post(target, json=payload, headers={"x-og-secret": s.og_render_secret})

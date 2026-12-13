@@ -61,7 +61,7 @@ def view(d: Optional[dict]) -> Optional[dict]:
         return None
     when = lambda v: aware(v) if v else None          # noqa: E731
     return {"article_id": d["_id"], "kind": d.get("kind"), "title": d.get("title"), "url": d.get("url"), "status": d["ai_status"], "error": d.get("ai_error"),
-            "warning": d.get("warning"), "caption": d.get("social_caption"), "hashtags": d.get("social_hashtags") or [], "card_url": d.get("og_card_url"),
+            "warning": d.get("warning"), "caption": d.get("social_caption"), "hashtags": d.get("social_hashtags") or [], "card_url": d.get("og_card_url"), "post_card_url": d.get("post_card_url"),
             "card_headline": d.get("card_headline"), "image_prompt": d.get("image_prompt"), "model": d.get("ai_model"),
             "input_tokens": d.get("ai_input_tokens"), "output_tokens": d.get("ai_output_tokens"), "fb_post_id": d.get("fb_post_id"), "fb_post_url": d.get("fb_post_url"),
             "fb_uncertain": bool(d.get("fb_uncertain")), "generated_at": when(d.get("generated_at")), "posted_at": when(d.get("posted_at"))}
@@ -171,7 +171,8 @@ async def process(db, job: dict) -> None:
             saved = await card.render(article, post)
         except card.CardError as e:
             return await fail(str(e))
-        await db[SOCIAL_POSTS].update_one({"_id": aid}, {"$set": {"og_card_url": saved["url"], "ai_status": "posted" if job.get("fb_post_id") else "ready",
+        await db[SOCIAL_POSTS].update_one({"_id": aid}, {"$set": {"og_card_url": saved["url"], "post_card_url": saved.get("post_url"),
+                                                                  "ai_status": "posted" if job.get("fb_post_id") else "ready",
                                                                   "ai_error": None, "warning": None, "generated_at": utcnow()}})
         if article["published"]:
             await announce(db, article)
@@ -213,6 +214,28 @@ async def run_jobs(db, limit: int = 3) -> int:
             break
         await process(db, job)
         done += 1
+    await redraw_missing(db)
+    return done
+
+
+async def redraw_missing(db, limit: int = 3) -> int:
+    """Posts written before the 1080x1080 post image existed: draw it from the saved card text (no Claude call). One try each."""
+    done = 0
+    rows = await db[SOCIAL_POSTS].find({"card_headline": {"$ne": None}, "og_card_url": {"$ne": None}, "post_card_url": {"$exists": False},
+                                        "fb_post_id": None, "post_card_tried": {"$ne": True}}).limit(limit).to_list(length=limit)
+    for d in rows:
+        await db[SOCIAL_POSTS].update_one({"_id": d["_id"]}, {"$set": {"post_card_tried": True}})
+        article = await load_article(db, d["_id"])
+        if article is None:
+            continue
+        try:
+            saved = await card.render(article, {"card_headline": d["card_headline"], "card_kicker": d.get("card_kicker") or "", "image_prompt": d.get("image_prompt") or ""})
+        except card.CardError as e:
+            log.warning("could not draw the post image for %s: %s", d["_id"], e)
+            continue
+        if saved.get("post_url"):
+            await db[SOCIAL_POSTS].update_one({"_id": d["_id"]}, {"$set": {"post_card_url": saved["post_url"], "og_card_url": saved["url"]}})
+            done += 1
     return done
 
 
@@ -262,7 +285,7 @@ async def post_to_facebook(db, article_id: str, confirm_not_posted: bool = False
         raise SocialError("This post is already being sent, or an earlier try may have reached Facebook. Check your Page first.")
     now = utcnow()
     try:
-        sent = await facebook.post_link(row, token, message_of(d), article["url"])
+        sent = await _send(row, token, d, article)
     except Revoked as e:
         await accounts.mark_revoked(db, row["_id"], str(e))
         await db[SOCIAL_POSTS].update_one({"_id": article_id}, {"$set": {"fb_posting": False}})
@@ -274,6 +297,19 @@ async def post_to_facebook(db, article_id: str, confirm_not_posted: bool = False
     await db[SOCIAL_POSTS].update_one({"_id": article_id}, {"$set": {"fb_post_id": sent["id"], "fb_post_url": sent["url"], "fb_posting": False, "posted_at": now,
                                                                      "ai_status": "posted", "warning": None}})
     await _record_send(db, article, row, sent, now)
+
+
+async def _send(row: dict, token: str, d: dict, article: dict) -> Dict[str, str]:
+    """The post image as a photo, with the article link in the caption; a link post when there is no post image, or Facebook
+    refuses the picture. A network error is never retried here: the photo may have been posted."""
+    if d.get("post_card_url"):
+        try:
+            return await facebook.post_photo(row, token, f"{message_of(d)}\n\n👉 {article['url']}", d["post_card_url"])
+        except PlatformError as e:
+            if str(e).startswith("could not reach"):
+                raise
+            log.warning("facebook refused the post image for %s, posting the link: %s", article["id"], e)
+    return await facebook.post_link(row, token, message_of(d), article["url"])
 
 
 async def _record_send(db, article: dict, account: dict, sent: dict, now) -> None:
