@@ -63,7 +63,8 @@ async def main() -> int:
     if not args.list and not args.id:
         p.error("give an article id, or --list")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    await init_db()
+    if not (args.dry_run or args.list):     # a dry run writes nothing, not even indexes
+        await init_db()
     try:
         return await run(args)
     finally:

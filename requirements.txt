@@ -16,4 +16,4 @@ lxml>=5.0
 openai>=1.50
 nh3>=0.2.18
 cryptography>=43
-anthropic>=2.20
+anthropic>=2.20; python_version >= "3.10"   # social posts (Claude); the Docker image is 3.12

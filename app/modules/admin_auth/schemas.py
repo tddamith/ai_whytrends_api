@@ -25,8 +25,9 @@ class TokenIn(BaseModel):
 
 
 class SendCodeOut(BaseModel):
-    status: Literal["sent", "bad_email", "locked", "mail_failed", "not_configured"]
+    status: Literal["sent", "totp", "bad_email", "locked", "mail_failed", "not_configured"]
     challenge: Optional[str] = None
+    pending: Optional[str] = None      # status "totp": emailed codes are off, go straight to the authenticator code
 
 
 class MailCodeOut(BaseModel):
@@ -45,3 +46,4 @@ class TotpOut(BaseModel):
 class SessionOut(BaseModel):
     configured: bool
     valid: bool
+    email_code: bool = False

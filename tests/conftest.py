@@ -23,6 +23,7 @@ os.environ["WEB_REVALIDATE_SECRET"] = ""
 for _name in ("ADMIN_EMAIL", "ADMIN_TOTP_SECRET", "AUTH_SECRET", "RESEND_API_KEY", "MAIL_FROM"):
     os.environ[_name] = ""
 os.environ["AUTH_LOG_CODES"] = "false"
+os.environ["ADMIN_EMAIL_CODE"] = "true"      # the emailed-code flow; authenticator-only is tested by switching it off
 # Social distribution: tests set their own app keys and queue source; a developer's real ones must not leak in.
 os.environ["DISTRIBUTION_QUEUE_SOURCE"] = "keywords"
 os.environ["DISTRIBUTION_DAY_ZONE"] = "America/New_York"

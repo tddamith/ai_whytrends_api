@@ -58,7 +58,7 @@ async def test_needs_key_with_scope(auth):
 
 async def test_full_sign_in_and_out(auth):
     pending = await _pending(auth, remember=True)
-    assert (await auth("session", token=pending)) == {"configured": True, "valid": False}   # 2nd step still needed
+    assert (await auth("session", token=pending)) == {"configured": True, "valid": False, "email_code": True}   # 2nd step still needed
     done = await auth("verify-totp", token=pending, code=_now_code())
     assert done["status"] == "ok" and done["remember"] and done["max_age"] == service.LONG_SESSION_SECONDS
     assert (await auth("session", token=done["session"]))["valid"]
@@ -115,4 +115,35 @@ async def test_changing_the_authenticator_ends_sessions(auth, monkeypatch):
 async def test_not_configured(auth, monkeypatch):
     monkeypatch.setattr(get_settings(), "auth_secret", "")
     assert (await auth("email-code", email=OWNER))["status"] == "not_configured"
-    assert (await auth("session", token="x")) == {"configured": False, "valid": False}
+    assert (await auth("session", token="x")) == {"configured": False, "valid": False, "email_code": True}
+
+
+@pytest.fixture
+def totp_only(auth, monkeypatch):
+    monkeypatch.setattr(get_settings(), "admin_email_code", False)
+    monkeypatch.setattr(get_settings(), "auth_log_codes", False)      # no mail settings needed at all
+    return auth
+
+
+async def test_email_then_authenticator_without_any_email_code(totp_only):
+    step = await totp_only("email-code", email=OWNER, remember=True)
+    assert step["status"] == "totp" and step["pending"] and not totp_only.sent
+    done = await totp_only("verify-totp", token=step["pending"], code=_now_code())
+    assert done["status"] == "ok" and done["remember"]
+    assert await totp_only("session", token=done["session"]) == {"configured": True, "valid": True, "email_code": False}
+
+
+async def test_a_wrong_email_looks_the_same_and_cannot_sign_in(totp_only):
+    step = await totp_only("email-code", email="someone@else.com")
+    assert step["status"] == "totp" and step["pending"]
+    assert (await totp_only("verify-totp", token=step["pending"], code=_now_code()))["status"] == "wrong"
+
+
+async def test_wrong_authenticator_codes_are_capped_per_day(totp_only, monkeypatch):
+    monkeypatch.setattr(service, "DAY_LIMIT", 3)
+    wrong = "000000" if _now_code() != "000000" else "111111"
+    states = []
+    for i in range(4):   # a new address each time, so only the daily cap can stop it
+        pending = (await totp_only("email-code", email=OWNER, ip=f"9.9.9.{i}"))["pending"]
+        states.append((await totp_only("verify-totp", token=pending, code=wrong, ip=f"9.9.9.{i}"))["status"])
+    assert states == ["wrong", "wrong", "wrong", "locked"]

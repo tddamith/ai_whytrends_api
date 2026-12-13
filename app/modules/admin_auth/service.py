@@ -1,4 +1,5 @@
-"""Admin sign-in for one owner account: emailed one-time code, then a TOTP second step, then a server-side session.
+"""Admin sign-in for one owner account: the owner's email, a TOTP code from an authenticator app, then a server-side session.
+With ADMIN_EMAIL_CODE=true an emailed one-time code comes before the TOTP step.
 State is in MongoDB so it is shared by every API worker. Tokens and codes are stored only as hashes."""
 import base64
 import hashlib
@@ -23,14 +24,16 @@ LONG_SESSION_SECONDS = 30 * 86_400
 MAX_CODE_TRIES = 5
 WINDOW = timedelta(minutes=15)
 FAIL_LIMITS = (5, 30)     # wrong attempts: per address, in total
-SEND_LIMITS = (5, 20)     # code emails: per address, in total
+SEND_LIMITS = (5, 20)     # email step (code emails, when they are on): per address, in total
+DAY = timedelta(days=1)
+DAY_LIMIT = 30            # without the emailed code: wrong authenticator codes for the owner per day, from anywhere
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def configured() -> bool:
     s = get_settings()
-    return bool(s.admin_email and s.admin_totp_secret and len(s.auth_secret) >= 32
-                and ((s.resend_api_key and s.mail_from) or s.auth_log_codes))
+    mail = bool(s.resend_api_key and s.mail_from) or s.auth_log_codes
+    return bool(s.admin_email and s.admin_totp_secret and len(s.auth_secret) >= 32 and (mail or not s.admin_email_code))
 
 
 def _mac(text: str) -> str:
@@ -67,12 +70,12 @@ def totp_step(secret: str, code: str) -> Optional[int]:
     return next((s for s in (current - 1, current, current + 1) if hmac.compare_digest(totp(secret, s), code)), None)
 
 
-async def _reserve(db, bucket: str, ip: str, limits) -> Optional[str]:
+async def _reserve(db, bucket: str, ip: str, limits, span: timedelta = WINDOW) -> Optional[str]:
     """Records an attempt BEFORE it is judged, so parallel requests cannot slip past the limit. None = blocked."""
     now = utcnow()
     attempt = secrets.token_hex(12)
-    await db[ADMIN_ATTEMPTS].insert_one({"_id": attempt, "bucket": bucket, "ip": ip, "at": now, "expires_at": now + WINDOW})
-    window = {"bucket": bucket, "at": {"$gt": now - WINDOW}}
+    await db[ADMIN_ATTEMPTS].insert_one({"_id": attempt, "bucket": bucket, "ip": ip, "at": now, "expires_at": now + span})
+    window = {"bucket": bucket, "at": {"$gt": now - span}}
     mine = await db[ADMIN_ATTEMPTS].count_documents({**window, "ip": ip})
     total = await db[ADMIN_ATTEMPTS].count_documents(window)
     if mine > limits[0] or total > limits[1]:
@@ -110,6 +113,8 @@ async def send_code(db, email: str, remember: bool, previous: str, ip: str) -> d
         await db[ADMIN_SESSIONS].delete_one({"_id": _hash(previous), "kind": "mail"})
     # An unknown address gets the same answer and a challenge no code can open, so the form does not reveal the admin.
     owner = hmac.compare_digest(email.lower().encode(), _owner().encode())
+    if not get_settings().admin_email_code:
+        return {"status": "totp", "pending": await _issue(db, "pending", PENDING_SECONDS, remember=remember, owner=owner)}
     code = f"{secrets.randbelow(1_000_000):06d}"
     nonce = secrets.token_hex(12)
     challenge = await _issue(db, "mail", MAIL_CODE_SECONDS, remember=remember, nonce=nonce,
@@ -150,7 +155,13 @@ async def verify_totp(db, pending: str, code: str, ip: str) -> dict:
     row = await _try(db, "pending", pending)
     if row is None:
         return {"status": "expired"}
-    step = totp_step(get_settings().admin_totp_secret, code.strip())
+    owner = row.get("owner", True)      # False: a wrong email was typed; answered like a wrong code
+    daily = None
+    if owner and not get_settings().admin_email_code:
+        daily = await _reserve(db, "totp_day", "any", (DAY_LIMIT, DAY_LIMIT), DAY)
+        if daily is None:
+            return {"status": "locked"}
+    step = totp_step(get_settings().admin_totp_secret, code.strip()) if owner else None
     if step is None:
         return {"status": "wrong"}
     try:   # an authenticator code works once: only a newer time step is accepted
@@ -160,15 +171,17 @@ async def verify_totp(db, pending: str, code: str, ip: str) -> dict:
     if (await db[ADMIN_SESSIONS].delete_one({"_id": row["_id"]})).deleted_count != 1:
         return {"status": "expired"}
     await db[ADMIN_ATTEMPTS].delete_many({"bucket": "fail", "ip": ip})
+    if daily:
+        await db[ADMIN_ATTEMPTS].delete_one({"_id": daily})
     seconds = LONG_SESSION_SECONDS if row["remember"] else SHORT_SESSION_SECONDS
     return {"status": "ok", "session": await _issue(db, "session", seconds), "max_age": seconds, "remember": row["remember"]}
 
 
 async def session_state(db, token: str) -> dict:
     if not configured():
-        return {"configured": False, "valid": False}
+        return {"configured": False, "valid": False, "email_code": get_settings().admin_email_code}
     valid = bool(token) and await db[ADMIN_SESSIONS].find_one(_live("session", token)) is not None
-    return {"configured": True, "valid": valid}
+    return {"configured": True, "valid": valid, "email_code": get_settings().admin_email_code}
 
 
 async def sign_out(db, token: str) -> None:

@@ -263,3 +263,13 @@ other pages. Newer and stronger actions weigh more. No IP address is stored, ema
 from searches, and events are deleted after `BEHAVIOUR_RETENTION_DAYS` (90).
 
 Keys: `python -m scripts.create_key web-behaviour behaviour:write` and `python -m scripts.create_key analyst behaviour:read`.
+
+## Social posts (Claude)
+See the website repo, `docs/social-posts.md`: routes under `/api/v1/distribution/social-posts`, job run by the scheduler, `python -m scripts.social_generate <id> --dry-run`.
+
+## Deploying
+Keep the production settings in `.env.deploy` on your computer (git-ignored): the variables from `.env.example`, plus
+`API_SERVER=user@host` and `API_DIR=/path/to/the/api/folder`. Start from your working `.env` (`cp .env .env.deploy`).
+`./deploy.sh` checks it (`python3 scripts/check_env.py`), copies the code and the file to the server (`.env` there is
+replaced; the old one is kept as `.env.bak`), rebuilds the image and replaces the container.
+On the server itself (no `.env.deploy`), `./deploy.sh` rebuilds and restarts with the `.env` there.

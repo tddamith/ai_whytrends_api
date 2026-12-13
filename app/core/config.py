@@ -2,7 +2,7 @@ from urllib.parse import quote
 from functools import lru_cache
 from typing import Any, Dict, List
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     resend_api_key: str = ""
     mail_from: str = ""                       # verified sender, e.g. "BuzzWhy <no-reply@your-domain>"
     auth_log_codes: bool = False              # local development only: print the emailed code in the log
+    admin_email_code: bool = False           # true: an emailed code before the authenticator code (needs Resend)
 
     # ---- Redis (cache + distributed lock) ----
     redis_url: str = ""                       # full URL; if empty it is built from the REDIS_* parts below
@@ -139,6 +140,13 @@ class Settings(BaseSettings):
     auto_post_facebook: bool = False          # post a newly published article's card to the connected Page by itself
     og_render_url: str = ""                   # the website's card renderer; default: DISTRIBUTION_SITE_URL + /api/og-card
     og_render_secret: str = ""                # same value as OG_RENDER_SECRET in the website
+    shared_secret: str = ""                   # one secret shared with the website; used where the two above are empty
+
+    @model_validator(mode="after")
+    def _shared_secret(self):
+        self.web_revalidate_secret = self.web_revalidate_secret or self.shared_secret
+        self.og_render_secret = self.og_render_secret or self.shared_secret
+        return self
     # Facebook Login for Business: the configuration id (App dashboard > Facebook Login for Business > Configurations) that grants the
     # Page / Instagram permissions. When set it is sent as config_id instead of a scope list, which Business apps require.
     # Where the publishing queue picks stories from unless changed in its rules: "keywords" (scored SEO keyword list) or

@@ -18,8 +18,7 @@ ADMIN_EMAIL={email}
 ADMIN_TOTP_SECRET={totp}
 AUTH_SECRET={secrets.token_urlsafe(32)}
 
-Also set the mail provider (https://resend.com): RESEND_API_KEY=... and MAIL_FROM="BuzzWhy <no-reply@your-domain>"
-(on your own computer you can instead set AUTH_LOG_CODES=true: the code is printed in the API log).
+Sign-in is your email, then the code from the authenticator app. No mail provider is needed.
 
 In your authenticator app choose "enter a setup key":
   Account: BuzzWhy admin ({email})
