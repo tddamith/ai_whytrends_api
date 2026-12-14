@@ -30,6 +30,11 @@ class Revoked(PlatformError):
     """The token is no longer accepted (expired, revoked, password changed). The account must be reconnected."""
 
 
+class NotReadable(PlatformError):
+    """Facebook could not read the article page's title or picture (site down, deploying, slow). Posting now would show a bare
+    "getbuzzwhy.com" card, which Facebook then keeps for that link: the send is tried again later instead."""
+
+
 @dataclass
 class Grant:
     access_token: str
@@ -287,8 +292,22 @@ class Facebook(_Meta):
                 return Published(pid, f"https://www.facebook.com/{pid}")
             if post.url not in text:
                 text = f"{text}\n\n{post.url}"
+        if not await self.readable(token, post.url):
+            raise NotReadable("Facebook couldn’t read the article page (no title or picture), so it wasn’t posted with an empty preview.")
         data = await _call("POST", self._graph(f"{row['external_id']}/feed"), data={"message": text, "link": post.url, "access_token": token})
         return Published(data["id"], f"https://www.facebook.com/{data['id']}")
+
+    async def readable(self, token: str, url: str) -> bool:
+        """Asks Facebook to read the link now (the Sharing Debugger's "Scrape Again"), which also replaces a bad preview it
+        cached earlier. False only when Facebook answered without the page's title or picture; if the scrape call itself
+        fails, posting goes ahead as before (a Graph hiccup must not stop the queue)."""
+        try:
+            og = await _call("POST", self._graph(""), data={"id": url, "scrape": "true", "access_token": token})
+        except Revoked:
+            raise
+        except PlatformError:
+            return True
+        return bool(og.get("image")) and bool(og.get("title")) and og.get("title") != og.get("url")
 
 
 class Instagram(_Meta):

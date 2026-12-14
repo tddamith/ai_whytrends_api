@@ -57,6 +57,8 @@ def fake_graph(monkeypatch, refuse=()):
 
     def handler(req: httpx.Request):
         form = dict(httpx.QueryParams(req.content.decode()))
+        if form.get("scrape"):                    # the read-the-page check before a link post: the page is fine
+            return httpx.Response(200, json={"id": form["id"], "url": form["id"], "title": "Brian Kelly", "image": [{"url": "https://getbuzzwhy.com/og.png"}]})
         calls.append((req.url.path.rsplit("/", 1)[-1], form.get("url")))
         if req.url.path.endswith("/photos"):
             if form["url"] in refuse:

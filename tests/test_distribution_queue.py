@@ -406,3 +406,51 @@ def test_section_pages_are_not_posted_as_stories():
     for title in ("Central Sydney traffic fines rise", "Breaking news: quake hits the coast", "Latest news on the flood warning",
                   "Wind alerts in effect", "Quick Hits"):
         assert queue.usable_title(title), title
+
+
+
+# ------------------------------------------------------------------ Facebook must be able to read the page before a link post
+
+async def test_an_unreadable_page_is_tried_again_not_posted_bare(q, monkeypatch):
+    await built(q)
+    await q("POST", "/pause", json={"paused": False})
+    answers = [False, True]
+
+    async def readable(self, token, url):
+        return answers.pop(0)
+    monkeypatch.setattr(providers.Facebook, "readable", readable)
+    q.clock.now = T0 + timedelta(minutes=16)                                             # 14:21: facebook due
+    await queue.publish_due(q.db, q.clock.now)
+    send = await q.db[DIST_SENDS].find_one({"account_id": "fb_lk"})
+    assert send["status"] == "queued" and send["read_tries"] == 1 and "Trying again in 5 minutes" in send["error"]
+    assert not [p for p in q.fake.posts if p[0] == "facebook"]                           # nothing posted with a bare card
+    q.clock.now = T0 + timedelta(minutes=22)                                             # 5 minutes later: readable now
+    await queue.publish_due(q.db, q.clock.now)
+    assert (await q.db[DIST_SENDS].find_one({"_id": send["_id"]}))["status"] == "published"
+    assert len([p for p in q.fake.posts if p[0] == "facebook"]) == 1
+
+
+async def test_a_page_that_stays_unreadable_fails_after_three_tries(q, monkeypatch):
+    await built(q)
+    await q("POST", "/pause", json={"paused": False})
+
+    async def never(self, token, url):
+        return False
+    monkeypatch.setattr(providers.Facebook, "readable", never)
+    for minutes in (16, 22, 28):
+        q.clock.now = T0 + timedelta(minutes=minutes)
+        await queue.publish_due(q.db, q.clock.now)
+    send = await q.db[DIST_SENDS].find_one({"account_id": "fb_lk"})
+    assert send["status"] == "failed" and "Tried 3 times" in send["error"] and not [p for p in q.fake.posts if p[0] == "facebook"]
+
+
+async def test_readable_needs_a_title_and_picture_and_tolerates_scrape_errors(monkeypatch):
+    import httpx as _httpx
+    fb = providers.PROVIDERS["facebook"]
+    for answer, expected in (({"title": "Iran war updates", "url": "https://s.test/n", "image": [{"url": "https://s.test/og.png"}]}, True),
+                             ({"title": "https://s.test/n", "url": "https://s.test/n"}, False),                    # what a failed read returns
+                             ({"title": "Iran war updates", "url": "https://s.test/n"}, False)):
+        monkeypatch.setattr(providers, "_transport", _httpx.MockTransport(lambda req, a=answer: _httpx.Response(200, json=a)))
+        assert await fb.readable("tok", "https://s.test/n") is expected
+    monkeypatch.setattr(providers, "_transport", _httpx.MockTransport(lambda req: _httpx.Response(500, json={"error": {"message": "boom"}})))
+    assert await fb.readable("tok", "https://s.test/n") is True                          # Graph trouble: post as before

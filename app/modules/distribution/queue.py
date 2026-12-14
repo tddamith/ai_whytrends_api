@@ -27,13 +27,14 @@ from app.core.redis import acquire_lock, release_lock
 from app.modules.collector.countries import COUNTRIES
 from app.modules.distribution import creator, crypto
 from app.modules.distribution import service as accounts
-from app.modules.distribution.providers import PROVIDERS, PlatformError, Post, Revoked
+from app.modules.distribution.providers import PROVIDERS, NotReadable, PlatformError, Post, Revoked
 
 log = logging.getLogger(__name__)
 WORLDWIDE = "WW"
 PLATFORM_ORDER = list(PROVIDERS)
 SEND_STAGGER = timedelta(minutes=5)          # the 2nd account of a slot posts 5 minutes after the 1st, and so on
 DUPLICATE_WINDOW = timedelta(hours=24)
+READ_RETRY, READ_TRIES = timedelta(minutes=5), 3   # Facebook couldn't read the page: try again this much later, this often
 STUCK_AFTER = timedelta(minutes=10)        # a send still "sending" after this was interrupted (restart, crash)
 SCHEDULER_LATE = timedelta(minutes=3)      # no autopilot tick for this long: the page says the scheduler isn't running
 MISSED_AFTER = timedelta(hours=2)          # a held post older than this is dropped on resume, not posted late
@@ -436,8 +437,9 @@ async def send_due(db, now: datetime, limit: int = 20, extra: Optional[dict] = N
             break
         await db[DIST_QUEUE].update_one({"_id": send["item_id"]}, {"$set": {"started": True}})
         result = await _send_one(db, send)
-        await db[DIST_SENDS].update_one({"_id": send["_id"]}, {"$set": {**result, "finished_at": utcnow()}})
-        done[result["status"]] += 1
+        later = result["status"] == "queued"          # not readable yet: back in the queue for a later try, not finished
+        await db[DIST_SENDS].update_one({"_id": send["_id"]}, {"$set": result if later else {**result, "finished_at": utcnow()}})
+        done[result["status"]] = done.get(result["status"], 0) + 1
         if result["status"] == "published":   # a pin ends once the keyword has gone out
             await db[DIST_SETTINGS].update_one({"_id": "queue"}, {"$pull": {"pinned": (await db[DIST_QUEUE].find_one({"_id": send["item_id"]}) or {}).get("keyword_id")}})
     return done
@@ -495,6 +497,11 @@ async def _send_one(db, send: dict) -> dict:
     except (Revoked, crypto.TokenKeyError) as e:
         await accounts.mark_revoked(db, acct["_id"], str(e))
         return {"status": "failed", "error": f"Access was withdrawn: {e}"[:300]}
+    except NotReadable as e:
+        tries = (send.get("read_tries") or 0) + 1
+        if tries < READ_TRIES:
+            return {"status": "queued", "at": utcnow() + READ_RETRY, "read_tries": tries, "error": f"{e} Trying again in 5 minutes."[:300]}
+        return {"status": "failed", "read_tries": tries, "error": f"{e} Tried {tries} times; check that the site is up, then Retry."[:300]}
     except PlatformError as e:
         return {"status": "failed", "error": str(e)[:300]}
     except Exception as e:  # noqa: BLE001 -- any other error must still end the send, or it shows "sending" forever
